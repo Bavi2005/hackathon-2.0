@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Loader2, Download, Clock, CheckCircle2, XCircle } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { ArrowLeft, Loader2, Download, Clock, CheckCircle2, XCircle, Upload } from 'lucide-react';
 import { CATEGORIES, FORM_FIELDS } from '../lib/constants';
 import { ApplicationType, AiResultType } from '../lib/types';
+import { parseAutofill } from '../lib/autofill';
 import AiResult from './AiResult';
 import { api } from '../lib/api';
 
@@ -14,10 +15,17 @@ export default function CustomerPortal({ onBack }: CustomerPortalProps) {
 	const [formData, setFormData] = useState<any>({});
 	const [isSubmitting, setIsSubmitting] = useState(false);
 
+	// Autofill state
+	const fileInputRef = useRef<HTMLInputElement>(null);
+	const [uploadMsg, setUploadMsg] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+
 	// Polling State
 	const [submittedId, setSubmittedId] = useState<string | null>(null);
 	const [pollStatus, setPollStatus] = useState<'idle' | 'waiting' | 'completed'>('idle');
 	const [aiResult, setAiResult] = useState<AiResultType | null>(null);
+
+	// First word of the customer's name, used for greetings
+	const firstName = (formData.full_name || '').trim().split(/\s+/)[0];
 
 	// Polling Effect
 	useEffect(() => {
@@ -41,6 +49,30 @@ export default function CustomerPortal({ onBack }: CustomerPortalProps) {
 		return () => clearInterval(interval);
 	}, [pollStatus, submittedId, applicationType]);
 
+	// Reads a .txt file in the browser and merges recognised fields into formData
+	const handleAutofillFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+		const file = e.target.files?.[0];
+		if (!file || !applicationType) return;
+
+		if (!file.name.toLowerCase().endsWith('.txt')) {
+			setUploadMsg({ kind: 'err', text: 'Please upload a .txt file.' });
+		} else if (file.size > 100 * 1024) {
+			setUploadMsg({ kind: 'err', text: 'File is too large (limit 100 KB).' });
+		} else {
+			const { values, filled, skipped } = parseAutofill(await file.text(), applicationType);
+			if (filled.length === 0) {
+				setUploadMsg({ kind: 'err', text: 'No matching fields found. Is this the right category file?' });
+			} else {
+				setFormData((prev: any) => ({ ...prev, ...values })); // file overrides; other typed values stay
+				setUploadMsg({
+					kind: skipped.length ? 'warn' : 'ok',
+					text: `Filled ${filled.length} field(s).` +
+						(skipped.length ? ` Ignored: ${skipped.join(', ')}.` : ' Please review before submitting.'),
+				});
+			}
+		}
+		e.target.value = ''; // allows re-uploading the same file
+	};
 
 	const handleFormSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
@@ -72,12 +104,13 @@ export default function CustomerPortal({ onBack }: CustomerPortalProps) {
 			setAiResult(null);
 			setApplicationType(null);
 			setFormData({});
+			setUploadMsg(null);
 			setSubmittedId(null);
 			setPollStatus('idle');
 		}} />;
 	}
 
-	// --- WAITING SCREEN (New Requirement) ---
+	// --- WAITING SCREEN ---
 	if (pollStatus === 'waiting') {
 		return (
 			<div className="min-h-screen bg-[#1a100e] flex flex-col items-center justify-center p-8 relative overflow-hidden">
@@ -86,7 +119,7 @@ export default function CustomerPortal({ onBack }: CustomerPortalProps) {
 					<Loader2 size={80} className="text-amber-400 animate-spin mx-auto mb-8" />
 					<h1 className="text-4xl font-black text-amber-50 mb-4">Application Submitted</h1>
 					<p className="text-xl text-amber-200/80 font-medium mb-8 leading-relaxed">
-						Thank you for applying. Your application <span className="text-amber-400 font-mono font-bold">#{submittedId?.slice(0, 8)}</span> is currently under review by our AI Auditing System.
+						Thank you for applying{firstName ? `, ${firstName}` : ''}. Your application <span className="text-amber-400 font-mono font-bold">#{submittedId?.slice(0, 8)}</span> is currently under review by our AI Auditing System.
 					</p>
 					<div className="bg-black/30 rounded-xl p-4 flex items-center justify-center gap-3 text-sm text-amber-400 font-bold uppercase tracking-widest">
 						<Clock size={16} /> Live Status: Pending Review
@@ -97,6 +130,7 @@ export default function CustomerPortal({ onBack }: CustomerPortalProps) {
 		);
 	}
 
+	// --- FORM SCREEN ---
 	if (applicationType) {
 		return (
 			<div className="min-h-screen bg-[#1a100e] text-amber-100 p-8 relative overflow-hidden flex flex-col items-center">
@@ -105,21 +139,67 @@ export default function CustomerPortal({ onBack }: CustomerPortalProps) {
 				<div className="absolute inset-0 bg-gradient-to-b from-[#1a100e]/80 via-[#1a100e]/50 to-[#1a100e]" />
 
 				<div className="w-full max-w-2xl relative z-10">
-					<button onClick={() => setApplicationType(null)} className="mb-8 flex items-center gap-2 text-amber-400 hover:text-amber-300 font-bold"><ArrowLeft size={20} /> Back</button>
+					<button
+						onClick={() => { setApplicationType(null); setFormData({}); setUploadMsg(null); }}
+						className="mb-8 flex items-center gap-2 text-amber-400 hover:text-amber-300 font-bold"
+					>
+						<ArrowLeft size={20} /> Back
+					</button>
 					<div className="bg-white/5 backdrop-blur-2xl rounded-[2.5rem] p-10 border border-amber-500/20 shadow-2xl">
 						<h1 className="text-4xl font-black text-white mb-2 capitalize">{applicationType} Application</h1>
-						<p className="text-amber-400/70 mb-8">AI Assisted Submission Engine</p>
+						<p className="text-amber-400/70 mb-2">
+							{firstName ? `Hello, ${firstName}. ` : 'Dear valued customer, '}
+							please complete the details below, or upload a text file to fill them in automatically.
+						</p>
+
+						{/* AUTOFILL UPLOAD */}
+						<div className="mb-8 mt-6 rounded-2xl border border-dashed border-amber-500/40 bg-black/20 p-5">
+							<input ref={fileInputRef} type="file" accept=".txt,text/plain" hidden onChange={handleAutofillFile} />
+							<div className="flex flex-wrap items-center justify-between gap-3">
+								<button
+									type="button"
+									onClick={() => fileInputRef.current?.click()}
+									className="flex items-center gap-2 rounded-xl bg-amber-500/10 border border-amber-500/30 px-4 py-2 font-bold text-amber-400 hover:bg-amber-500/20"
+								>
+									<Upload size={18} /> Upload .txt to autofill
+								</button>
+								<a
+									href={`/samples/${applicationType}_sample.txt`}
+									download
+									className="text-sm text-amber-400/70 underline hover:text-amber-300"
+								>
+									Download sample file
+								</a>
+							</div>
+							{uploadMsg && (
+								<p className={`mt-3 text-sm ${uploadMsg.kind === 'ok' ? 'text-emerald-400' : uploadMsg.kind === 'warn' ? 'text-amber-300' : 'text-red-400'}`}>
+									{uploadMsg.text}
+								</p>
+							)}
+						</div>
+
 						<form onSubmit={handleFormSubmit} className="space-y-6">
 							{FORM_FIELDS[applicationType].map(field => (
 								<div key={field.name}>
 									<label className="block text-sm font-bold text-amber-200/80 mb-2">{field.label}</label>
 									{field.type === 'select' ? (
-										<select required onChange={e => setFormData({ ...formData, [field.name]: e.target.value })} className="w-full bg-black/40 backdrop-blur-md border border-amber-500/20 rounded-xl px-4 py-3 text-white focus:border-amber-400 outline-none">
+										<select
+											required
+											value={formData[field.name] ?? ''}
+											onChange={e => setFormData({ ...formData, [field.name]: e.target.value })}
+											className="w-full bg-black/40 backdrop-blur-md border border-amber-500/20 rounded-xl px-4 py-3 text-white focus:border-amber-400 outline-none"
+										>
 											<option value="">Select...</option>
 											{field.options?.map(opt => <option key={opt} value={opt} className="bg-[#1a100e]">{opt}</option>)}
 										</select>
 									) : (
-										<input required type={field.type} onChange={e => setFormData({ ...formData, [field.name]: e.target.value })} className="w-full bg-black/40 backdrop-blur-md border border-amber-500/20 rounded-xl px-4 py-3 text-white focus:border-amber-400 outline-none" />
+										<input
+											required
+											type={field.type}
+											value={formData[field.name] ?? ''}
+											onChange={e => setFormData({ ...formData, [field.name]: e.target.value })}
+											className="w-full bg-black/40 backdrop-blur-md border border-amber-500/20 rounded-xl px-4 py-3 text-white focus:border-amber-400 outline-none"
+										/>
 									)}
 								</div>
 							))}
@@ -133,7 +213,7 @@ export default function CustomerPortal({ onBack }: CustomerPortalProps) {
 		);
 	}
 
-	// CUSTOMER PORTAL SELECTION
+	// --- CUSTOMER PORTAL SELECTION ---
 	return (
 		<div className="min-h-screen bg-[#1a100e] flex flex-col items-center justify-center p-8 relative overflow-hidden">
 			{/* BACKDROP FOR SELECTION */}

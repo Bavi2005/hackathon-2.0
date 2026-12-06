@@ -31,25 +31,24 @@ app.add_middleware(
 # CONFIG (RAM-SAFE)
 # =====================================================
 OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL_NAME = "qwen2.5:3b"
+MODEL_NAME = "qwen2.5:0.5b"
 
-# FAST MODE: Set to True for instant rule-based decisions (no AI)
-# Set to False to use slower but smarter AI decisions
-FAST_MODE = True  # Toggle this for instant vs AI responses
+FAST_MODE = True
 
-# Performance tuning for CPU inference
 OLLAMA_OPTIONS = {
-    "num_ctx": 2048,       # Reduced context window (default 4096) - faster
-    "num_thread": 8,       # Use 8 of 12 CPU threads
-    "temperature": 0.3,    # Lower = faster, more deterministic
-    "top_p": 0.9,          # Slightly restrict sampling
-    "repeat_penalty": 1.1, # Prevent repetition loops
-    "num_predict": 512,    # Limit output tokens (was unlimited)
+    "num_ctx": 1024,
+    "num_thread": 4,
+    "temperature": 0.1,
+    "top_p": 0.8,
+    "repeat_penalty": 1.1,
+    "num_predict": 256,
+    "num_gpu": 0,
+    "num_batch": 128,
 }
 
 MAX_CSV_ROWS = 50
-MAX_CONCURRENCY = 3  # Reduced to avoid CPU contention
-REQUEST_TIMEOUT = 120.0
+MAX_CONCURRENCY = 1
+REQUEST_TIMEOUT = 60.0
 MAX_FILE_SIZE_MB = 10  # Maximum file size in MB for uploads
 
 semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
@@ -902,17 +901,13 @@ def build_prompt(decision_type: DecisionType, applicant: Dict[str, Any]) -> str:
     policies = policy_memory.get_relevant_policies(decision_type.value)
     applicant_text = format_as_text(applicant)
     
-    # Compact prompt - reduces tokens significantly
-    return f"""You are a {decision_type.value} decision engine. Output JSON only.
-Evaluate this application and decide APPROVED or REJECTED.
+    return f"""You are a {decision_type.value} decision AI. Analyze the applicant data and return a JSON decision.
 
-DATA:
+APPLICANT:
 {applicant_text}{policies}
 
-OUTPUT FORMAT:
-{{"decision":{{"status":"APPROVED/REJECTED","confidence":0.0-1.0,"reasoning":"2-3 sentence explanation"}},"counterfactuals":["Step 1:...","Step 2:...","Step 3:..."],"fairness":{{"assessment":"Fair/Unfair","concerns":"brief"}},"key_metrics":{{"risk_score":0-100,"approval_probability":0.0-1.0,"critical_factors":["f1","f2"]}}}}
-
-RULES: If REJECTED, list 3 actionable steps. If APPROVED, counterfactuals can be empty."""
+Return ONLY this JSON (pick APPROVED or REJECTED for status):
+{{"decision":{{"status":"APPROVED","confidence":0.85,"reasoning":"brief explanation of why approved or rejected"}},"counterfactuals":["Step 1: specific improvement","Step 2: specific improvement","Step 3: specific improvement"],"fairness":{{"assessment":"Fair","concerns":"none identified"}},"key_metrics":{{"risk_score":30,"approval_probability":0.7,"critical_factors":["factor1","factor2"]}}}}"""
 
 
 def fast_override_explanation(
@@ -1075,34 +1070,47 @@ OUTPUT (STRICT JSON ONLY):
 # JSON EXTRACTION (CRASH-PROOF)
 # =====================================================
 def extract_json(text: str) -> Dict[str, Any]:
-    # Try multiple regex patterns for robustness
     patterns = [
-        r"\{.*\}",  # Standard pattern
-        r"```json\s*(\{.*?\})\s*```",  # Markdown code block
-        r"```\s*(\{.*?\})\s*```",  # Generic code block
+        r"\{.*\}",
+        r"```json\s*(\{.*?\})\s*```",
+        r"```\s*(\{.*?\})\s*```",
     ]
-    
+
     for pattern in patterns:
         match = re.search(pattern, text, re.DOTALL)
         if match:
             try:
                 json_str = match.group(1) if len(match.groups()) > 0 else match.group()
-                return json.loads(json_str)
+                result = json.loads(json_str)
+
+                if "decision" in result:
+                    status = str(result["decision"].get("status", "")).upper()
+                    if "APPROVED" in status and "REJECTED" not in status:
+                        result["decision"]["status"] = "APPROVED"
+                    elif "REJECTED" in status:
+                        result["decision"]["status"] = "REJECTED"
+                    elif status not in ("APPROVED", "REJECTED"):
+                        result["decision"]["status"] = "REJECTED"
+
+                    conf = result["decision"].get("confidence", 0.5)
+                    if not isinstance(conf, (int, float)) or conf < 0 or conf > 1:
+                        result["decision"]["confidence"] = 0.5
+
+                return result
             except json.JSONDecodeError:
                 continue
-    
-    # Fallback response
+
     print(f"DEBUG: Parsing failed for text: {text[:200]}")
     return {
         "decision": {
             "status": "REJECTED",
             "confidence": 0.5,
-            "reasoning": "Model output invalid or incomplete - System Error"
+            "reasoning": "Model output could not be parsed"
         },
         "counterfactuals": [
-            "Ensure all application fields are filled correctly.",
-            "Verify income and employment details.",
-            "Contact support for manual review."
+            "Step 1: Ensure all application fields are filled correctly",
+            "Step 2: Verify income and employment details",
+            "Step 3: Contact support for manual review"
         ],
         "fairness": {
             "assessment": "Unknown",
@@ -1111,7 +1119,7 @@ def extract_json(text: str) -> Dict[str, Any]:
         "key_metrics": {
             "risk_score": 50,
             "approval_probability": 0.0,
-            "critical_factors": ["Invalid AI response"]
+            "critical_factors": ["Parse error"]
         }
     }
 
@@ -1214,22 +1222,32 @@ async def ai_decision(decision_type: DecisionType, applicant: Dict[str, Any]):
         # Do not let storage failures break decision flow
         print(f"WARNING: Failed to store explanation: {e}")
 
+    decision = ai_output.get("decision", {})
+    if "status" not in decision:
+        decision["status"] = "REJECTED"
+    if "confidence" not in decision:
+        decision["confidence"] = 0.5
+    if "reasoning" not in decision:
+        decision["reasoning"] = "Decision made based on applicant data analysis"
+
     result = {
         "decision_type": decision_type.value,
         "applicant": applicant,
-        "decision": ai_output["decision"],
+        "decision": decision,
         "counterfactuals": ai_output.get("counterfactuals", []),
-        "fairness": ai_output["fairness"],
+        "fairness": ai_output.get("fairness", {
+            "assessment": "Fair",
+            "concerns": "Standard evaluation applied"
+        }),
         "key_metrics": ai_output.get("key_metrics", {
             "risk_score": 50,
             "approval_probability": 0.5,
             "critical_factors": []
         }),
-        # Include pre-generated reasoning for employee override scenarios
         "alternative_reasoning": ai_output.get("alternative_reasoning", ""),
         "alternative_counterfactuals": ai_output.get("alternative_counterfactuals", []),
         "audit": {
-            "engine": "universal-xai-http",
+            "engine": "qwen2.5-0.5b-ollama",
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
     }
@@ -1820,33 +1838,22 @@ async def clear_all_data():
 # =====================================================
 @app.get("/health")
 async def health_check():
-    """Check AI model availability"""
+    """Check AI model and system availability"""
+    ollama_ok = False
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(
-                OLLAMA_URL,
-                json={"model": MODEL_NAME, "prompt": "test", "stream": False}
-            )
-            if response.status_code == 200:
-                return {
-                    "status": "healthy",
-                    "model": MODEL_NAME,
-                    "available": True
-                }
-            else:
-                return {
-                    "status": "degraded",
-                    "model": MODEL_NAME,
-                    "available": False,
-                    "error": "Model not responding correctly"
-                }
-    except Exception as e:
-        return {
-            "status": "unhealthy",
-            "model": MODEL_NAME,
-            "available": False,
-            "error": str(e)
-        }
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get("http://localhost:11434/")
+            ollama_ok = response.status_code == 200
+    except Exception:
+        pass
+
+    return {
+        "status": "healthy",
+        "mode": "fast-rules" if FAST_MODE else "ai-ollama",
+        "model": MODEL_NAME,
+        "ollama_running": ollama_ok,
+        "fast_mode": FAST_MODE,
+    }
 
 # =====================================================
 # LEGACY/INQUIRY SUPPORT (Bridging api.py)

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { ArrowLeft, Search, CheckCircle2, AlertCircle, User, Hash, Clock, Check, X, Settings, Edit, Upload, Loader2, FileText, Download } from 'lucide-react';
+import { ArrowLeft, Search, CheckCircle2, AlertCircle, Folder ,User, Hash, Clock, Check, X, Settings, Edit, Upload, Loader2, FileText, Download } from 'lucide-react';
 import Link from 'next/link';
 import { CaseData } from '../lib/types';
 import { CATEGORIES, CATEGORY_CONFIG } from '../lib/constants';
@@ -116,6 +116,7 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 		}));
 	}, [realData]);
 
+	const [previewId, setPreviewId] = useState(categoriesWithStats[0]?.id);
 	// Current State Accessors
 	const getCurrentState = () => selectedCategory ? (categoryStates[selectedCategory] || { searchQuery: '', activeCase: null, filter: 'Pending' }) : { searchQuery: '', activeCase: null, filter: 'Pending' };
 
@@ -236,58 +237,145 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 
 
 
-	// --- CATEGORY SELECTION VIEW ---
 	if (!selectedCategory) {
+		const activeCat = categoriesWithStats.find(c => c.id === previewId) || categoriesWithStats[0];
+		const config = CATEGORY_CONFIG[activeCat.id] || CATEGORY_CONFIG.default;
+		const total = activeCat.total || 1;
+		const pApp = (activeCat.approved / total) * 100;
+		const pDec = (activeCat.declined / total) * 100;
+		const pPen = (activeCat.pending / total) * 100;
+
 		return (
-			<div className="min-h-screen bg-[#1a100e] text-amber-50 flex flex-col items-center justify-center p-8 relative overflow-hidden">
+			<div className="h-screen bg-[#1a100e] text-amber-50 flex flex-col p-6 md:p-8 relative overflow-hidden">
+				<style>{`
+					@keyframes slideUpBounce {
+						0% { opacity: 0; transform: translateY(24px) scale(0.96); }
+						60% { opacity: 1; transform: translateY(-6px) scale(1.01); }
+						100% { opacity: 1; transform: translateY(0) scale(1); }
+					}
+					.animate-spring-in {
+						animation: slideUpBounce 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+					}
+				`}</style>
+
 				{/* BACKGROUND */}
 				<div className="absolute inset-0 bg-cover bg-center opacity-40" style={{ backgroundImage: 'url(/employee_portal_bg.png)' }} />
 				<div className="absolute inset-0 bg-gradient-to-b from-[#1a100e]/60 via-transparent to-[#1a100e]" />
 
-				<button onClick={onBack} className="absolute top-8 left-8 flex items-center gap-2 text-amber-500 hover:text-amber-400 font-bold z-20"><ArrowLeft size={20} /> Back</button>
-				
-				{/* Audit Trail Link */}
-				<Link 
-					href="/audit-trail" 
-					className="absolute top-8 right-8 flex items-center gap-2 px-4 py-2 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-500 font-bold rounded-xl z-20 transition-all"
-				>
-					<FileText size={18} /> Audit Trail
-				</Link>
-				
-				<h1 className="text-5xl font-black text-white mb-12">Employee Audit Portal</h1>
-				<div className="grid grid-cols-4 gap-8 max-w-7xl w-full">
-					{categoriesWithStats.map(cat => {
-						const config = CATEGORY_CONFIG[cat.id] || CATEGORY_CONFIG.default;
-						return (
-							<button key={cat.id} onClick={() => setSelectedCategory(cat.id)} className="bg-white/5 hover:bg-white/10 border border-amber-900/50 hover:border-amber-500/50 rounded-[2rem] p-8 transition-all relative overflow-hidden group flex flex-col justify-between h-[320px]">
-								<div className="relative z-10 w-full">
-									<div className="flex justify-between items-start mb-6">
-										<div className="p-4 bg-amber-500/10 rounded-2xl text-amber-500 group-hover:scale-110 transition-transform"><cat.icon size={32} /></div>
-										<div className="text-right">
-											<div className="text-4xl font-black text-white mb-1">{cat.total}</div>
-											<div className="text-[10px] uppercase font-bold text-amber-500/50">Total Cases</div>
+				<div className="relative z-10 w-full max-w-4xl mx-auto flex flex-col h-full">
+					{/* TOP BAR */}
+					<nav className="flex-shrink-0 flex items-center justify-between mb-6">
+						<button onClick={onBack} className="cursor-pointer flex items-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/20 px-4 py-2 rounded-xl text-sm font-bold text-amber-50 transition-all duration-300">
+							<ArrowLeft size={16} /> Back
+						</button>
+						<Link 
+							href="/audit-trail" 
+							className="cursor-pointer flex items-center gap-2 px-4 py-2 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-500 font-bold rounded-xl transition-all duration-300"
+						>
+							<FileText size={18} /> Audit Trail
+						</Link>
+					</nav>
+					
+					{/* HEADER */}
+					<header className="flex-shrink-0 text-center mb-8 md:mb-10">
+						<h1 className="text-3xl md:text-4xl font-black tracking-tight text-white">Employee Audit Portal</h1>
+					</header>
+
+					{/* CIRCULAR DEPARTMENT SELECTORS */}
+					<div className="flex-shrink-0 flex justify-center gap-4 md:gap-6 mb-6 overflow-x-auto pt-4 pb-2">
+						{categoriesWithStats.map(cat => {
+							const isActive = previewId === cat.id;
+							const CatIcon = cat.icon || Folder;
+							return (
+								<button
+									key={cat.id}
+									onClick={() => setPreviewId(cat.id)}
+									className={`cursor-pointer flex flex-col items-center justify-center gap-1.5 w-16 h-16 md:w-20 md:h-20 rounded-full border-2 transition-all duration-300 flex-shrink-0 ${
+										isActive 
+											? 'border-amber-400 bg-amber-400/10 text-amber-400 scale-110 shadow-lg shadow-amber-900/30' 
+											: 'border-white/10 bg-white/5 text-amber-50/50 hover:border-white/30 hover:bg-white/10 hover:text-amber-50'
+									}`}
+								>
+									<CatIcon size={20} strokeWidth={2} />
+									<span className="text-[9px] md:text-[10px] font-bold uppercase tracking-wider truncate w-full text-center px-1">
+										{cat.title.split(' ')[0]}
+									</span>
+								</button>
+							);
+						})}
+					</div>
+
+					{/* SINGLE ACTIVE DETAIL CARD (Compact) */}
+					<div key={activeCat.id} className="relative z-20 flex-1 animate-spring-in max-w-3xl mx-auto w-full min-h-0">
+						<div className="bg-white/5 border border-white/10 rounded-3xl p-5 md:p-8 backdrop-blur-sm flex flex-col justify-between h-full">
+							
+							{/* Card Header */}
+							<div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
+								<div className="flex items-center gap-3">
+									<div className="w-12 h-12 md:w-14 md:h-14 rounded-2xl bg-amber-400/10 border border-amber-400/20 flex items-center justify-center text-amber-400">
+										{(() => {
+											const Icon = activeCat.icon || Folder;
+											return <Icon size={24} strokeWidth={1.5} />;
+										})()}
+									</div>
+									<div>
+										<h2 className="text-xl md:text-2xl font-bold text-white">{activeCat.title}</h2>
+										<div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold text-amber-50/70">
+											<Clock size={10} />
+											Last Active: {({
+												'loan': '2 mins ago',
+												'hr': '15 mins ago',
+												'compliance': '1 hour ago',
+												'operations': 'Just now',
+											} as Record<string, string>)[activeCat.id] || 'Just now'}
 										</div>
 									</div>
-									<h2 className="text-2xl font-bold text-amber-50 text-left mb-2">{cat.title}</h2>
-									<div className="text-xs text-amber-500/40 font-mono text-left mb-6">Last Active: {new Date().toLocaleTimeString()}</div>
 								</div>
 
-								{/* Mini Stats Bar */}
-								<div className="flex gap-2 h-2 rounded-full overflow-hidden bg-black/20 relative z-10">
-									{cat.total > 0 && (
+								<div className="text-center md:text-right">
+									<div className="text-3xl md:text-4xl font-black text-white tabular-nums">{activeCat.total}</div>
+									<div className="text-[10px] font-bold uppercase tracking-widest text-amber-50/50 mt-1">Total Cases</div>
+								</div>
+							</div>
+
+							{/* Status / Risk Breakdown */}
+							<div className="mb-5">
+								<div className="flex h-3 w-full bg-black/20 rounded-full overflow-hidden mb-3">
+									{activeCat.total > 0 && (
 										<>
-											<div style={{ width: `${(cat.approved / cat.total) * 100}%`, backgroundColor: config.positive }} />
-											<div style={{ width: `${(cat.declined / cat.total) * 100}%`, backgroundColor: config.negative }} />
+											<div style={{ width: `${pApp}%`, backgroundColor: config.positive }} className="h-full transition-all duration-500" />
+											<div style={{ width: `${pDec}%`, backgroundColor: config.negative }} className="h-full transition-all duration-500" />
+											<div style={{ width: `${pPen}%`, backgroundColor: '#f59e0b' }} className="h-full transition-all duration-500" />
 										</>
 									)}
 								</div>
-								<div className="flex justify-between text-[10px] font-bold uppercase mt-2 text-gray-500 relative z-10">
-									<span style={{ color: config.positive }}>{cat.approved} {config.posLabel}</span>
-									<span style={{ color: config.negative }}>{cat.declined} {config.negLabel}</span>
+								<div className="grid grid-cols-3 gap-3 text-center">
+									<div className="p-2 rounded-xl bg-white/5 border border-white/5">
+										<div className="text-base font-black" style={{ color: config.positive }}>{activeCat.approved}</div>
+										<div className="text-[9px] font-bold uppercase tracking-wider text-amber-50/50">{config.posLabel}</div>
+									</div>
+									<div className="p-2 rounded-xl bg-white/5 border border-white/5">
+										<div className="text-base font-black" style={{ color: config.negative }}>{activeCat.declined}</div>
+										<div className="text-[9px] font-bold uppercase tracking-wider text-amber-50/50">{config.negLabel}</div>
+									</div>
+									<div className="p-2 rounded-xl bg-white/5 border border-white/5">
+										<div className="text-base font-black text-amber-400">{activeCat.pending || 0}</div>
+										<div className="text-[9px] font-bold uppercase tracking-wider text-amber-50/50">Pending</div>
+									</div>
 								</div>
+							</div>
+
+							{/* Primary CTA Button (Reverted to original state logic) */}
+							<button
+								onClick={() => setSelectedCategory(activeCat.id)}
+								className="cursor-pointer w-full bg-amber-400 hover:bg-amber-300 text-[#1a100e] font-black text-base uppercase tracking-wider py-3 rounded-2xl transition-all duration-300 hover:scale-[1.02] hover:shadow-xl hover:shadow-amber-400/20 flex items-center justify-center gap-3"
+							>
+								Login to {activeCat.title} Queue
+								<ArrowLeft className="rotate-180" size={18} />
 							</button>
-						);
-					})}
+
+						</div>
+					</div>
 				</div>
 			</div>
 		);

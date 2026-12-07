@@ -20,6 +20,77 @@ type CategoryState = {
 	filter: FilterType;
 };
 
+// --- Detail panel field configuration (shared across all 4 consoles) ---
+const HIGHLIGHT_FIELDS: Record<string, string[]> = {
+	loan: ['loan_amount', 'loan_purpose', 'monthly_income', 'credit_score'],
+	job: ['job_title', 'expected_salary', 'years_experience', 'education_level'],
+	insurance: ['claim_amount', 'policy_type', 'incident_severity', 'annual_premium'],
+	credit: ['credit_score', 'credit_utilization', 'annual_income', 'late_payments'],
+};
+
+const FIELD_LABELS: Record<string, string> = {
+	loan_amount: 'Loan Amount',
+	loan_purpose: 'Loan Purpose',
+	monthly_income: 'Monthly Income',
+	credit_score: 'Credit Score',
+	existing_debt: 'Existing Debt',
+	employment_type: 'Employment Type',
+	employment_years: 'Employment Years',
+	job_title: 'Role Applied',
+	expected_salary: 'Expected Salary',
+	years_experience: 'Experience',
+	education_level: 'Education',
+	companies_worked: 'Companies Worked',
+	career_gaps: 'Career Gaps',
+	claim_amount: 'Claim Amount',
+	policy_type: 'Policy Type',
+	policy_years: 'Policy Years',
+	incident_severity: 'Incident Severity',
+	annual_premium: 'Annual Premium',
+	previous_claims: 'Previous Claims',
+	location_type: 'Location Type',
+	credit_utilization: 'Credit Utilization',
+	annual_income: 'Annual Income',
+	late_payments: 'Late Payments',
+	accounts_open: 'Accounts Open',
+	defaults: 'Defaults',
+	credit_history_years: 'Credit History',
+	customer_id: 'Customer ID',
+	age: 'Age',
+	gender: 'Gender',
+	marital_status: 'Marital Status',
+};
+
+const CURRENCY_FIELDS = new Set([
+	'loan_amount', 'monthly_income', 'expected_salary', 'claim_amount',
+	'annual_premium', 'annual_income', 'existing_debt',
+]);
+
+const humanizeKey = (key: string) =>
+	FIELD_LABELS[key] || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+const formatFieldValue = (key: string, val: any): string => {
+	if (val === null || val === undefined || val === '') return '—';
+	if (CURRENCY_FIELDS.has(key)) {
+		const n = Number(val);
+		return isNaN(n) ? String(val) : `RM ${n.toLocaleString()}`;
+	}
+	if (typeof val === 'number') return val.toLocaleString();
+	return String(val);
+};
+
+// Map any decision/status to a semantic tone
+const statusTone = (status: string) => {
+	const s = (status || '').toLowerCase();
+	if (['approved', 'hired', 'low risk', 'low_risk', 'accept', 'accepted'].some(t => s.includes(t)))
+		return { bg: 'bg-emerald-500/15', text: 'text-emerald-400', border: 'border-emerald-500/40', dot: 'bg-emerald-400' };
+	if (['rejected', 'denied', 'declined', 'high risk', 'high_risk'].some(t => s.includes(t)))
+		return { bg: 'bg-red-500/15', text: 'text-red-400', border: 'border-red-500/40', dot: 'bg-red-400' };
+	if (['flag', 'review', 'manual', 'moderate'].some(t => s.includes(t)))
+		return { bg: 'bg-orange-500/15', text: 'text-orange-400', border: 'border-orange-500/40', dot: 'bg-orange-400' };
+	return { bg: 'bg-amber-500/15', text: 'text-amber-400', border: 'border-amber-500/40', dot: 'bg-amber-400' };
+};
+
 export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 	const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 	const [showPolicyManager, setShowPolicyManager] = useState(false);
@@ -116,7 +187,13 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 		}));
 	}, [realData]);
 
-	const [previewId, setPreviewId] = useState(categoriesWithStats[0]?.id);
+	const busiestCategoryId = useMemo(() => {
+		if (!categoriesWithStats.length) return undefined;
+		return [...categoriesWithStats].sort((a, b) => b.pending - a.pending)[0].id;
+	}, [categoriesWithStats]);
+
+	const [previewId, setPreviewId] = useState<string | undefined>(undefined);
+	const effectivePreviewId = previewId ?? busiestCategoryId;
 	// Current State Accessors
 	const getCurrentState = () => selectedCategory ? (categoryStates[selectedCategory] || { searchQuery: '', activeCase: null, filter: 'Pending' }) : { searchQuery: '', activeCase: null, filter: 'Pending' };
 
@@ -238,31 +315,33 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 
 
 	if (!selectedCategory) {
-		const activeCat = categoriesWithStats.find(c => c.id === previewId) || categoriesWithStats[0];
+		const activeCat = categoriesWithStats.find(c => c.id === effectivePreviewId) || categoriesWithStats[0];
 		const config = CATEGORY_CONFIG[activeCat.id] || CATEGORY_CONFIG.default;
 		const total = activeCat.total || 1;
 		const pApp = (activeCat.approved / total) * 100;
 		const pDec = (activeCat.declined / total) * 100;
 		const pPen = (activeCat.pending / total) * 100;
 
+		// Last activity derived from real case timestamps
+		const cases = realData[activeCat.id as keyof typeof realData] || [];
+		const times = cases.map(c => new Date(c.timestamp).getTime()).filter(t => !isNaN(t));
+		const lastActive = (() => {
+			if (!times.length) return 'No activity yet';
+			const mins = Math.round((Date.now() - Math.max(...times)) / 60000);
+			if (mins < 1) return 'Just now';
+			if (mins < 60) return `${mins} min ago`;
+			if (mins < 1440) return `${Math.round(mins / 60)} h ago`;
+			return `${Math.round(mins / 1440)} d ago`;
+		})();
+
 		return (
-			<div className="h-screen bg-[#1a100e] text-amber-50 flex flex-col p-6 md:p-8 relative overflow-hidden">
-				<style>{`
-					@keyframes slideUpBounce {
-						0% { opacity: 0; transform: translateY(24px) scale(0.96); }
-						60% { opacity: 1; transform: translateY(-6px) scale(1.01); }
-						100% { opacity: 1; transform: translateY(0) scale(1); }
-					}
-					.animate-spring-in {
-						animation: slideUpBounce 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-					}
-				`}</style>
+			<div className="min-h-screen bg-[#1a100e] text-amber-50 flex flex-col p-6 md:p-8 relative">
 
 				{/* BACKGROUND */}
 				<div className="absolute inset-0 bg-cover bg-center opacity-40" style={{ backgroundImage: 'url(/employee_portal_bg.png)' }} />
 				<div className="absolute inset-0 bg-gradient-to-b from-[#1a100e]/60 via-transparent to-[#1a100e]" />
 
-				<div className="relative z-10 w-full max-w-4xl mx-auto flex flex-col h-full">
+				<div className="relative z-10 w-full max-w-4xl mx-auto flex flex-col flex-1">
 					{/* TOP BAR */}
 					<nav className="flex-shrink-0 flex items-center justify-between mb-6">
 						<button onClick={onBack} className="cursor-pointer flex items-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/20 px-4 py-2 rounded-xl text-sm font-bold text-amber-50 transition-all duration-300">
@@ -284,20 +363,27 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 					{/* CIRCULAR DEPARTMENT SELECTORS */}
 					<div className="flex-shrink-0 flex justify-center gap-4 md:gap-6 mb-6 overflow-x-auto pt-4 pb-2">
 						{categoriesWithStats.map(cat => {
-							const isActive = previewId === cat.id;
+							const isActive = effectivePreviewId === cat.id;
 							const CatIcon = cat.icon || Folder;
 							return (
 								<button
 									key={cat.id}
 									onClick={() => setPreviewId(cat.id)}
-									className={`cursor-pointer flex flex-col items-center justify-center gap-1.5 w-16 h-16 md:w-20 md:h-20 rounded-full border-2 transition-all duration-300 flex-shrink-0 ${
+									aria-pressed={isActive}
+									aria-label={`${cat.title}, ${cat.pending} pending`}
+									className={`cursor-pointer relative flex flex-col items-center justify-center gap-1.5 w-16 h-16 md:w-20 md:h-20 rounded-full border-2 transition-all duration-300 flex-shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#1a100e] ${
 										isActive 
 											? 'border-amber-400 bg-amber-400/10 text-amber-400 scale-110 shadow-lg shadow-amber-900/30' 
 											: 'border-white/10 bg-white/5 text-amber-50/50 hover:border-white/30 hover:bg-white/10 hover:text-amber-50'
 									}`}
 								>
+									{cat.pending > 0 && (
+										<span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-amber-400 text-[#1a100e] text-[11px] font-black flex items-center justify-center">
+											{cat.pending}
+										</span>
+									)}
 									<CatIcon size={20} strokeWidth={2} />
-									<span className="text-[9px] md:text-[10px] font-bold uppercase tracking-wider truncate w-full text-center px-1">
+									<span className="text-[11px] font-bold uppercase tracking-wider truncate w-full text-center px-1">
 										{cat.title.split(' ')[0]}
 									</span>
 								</button>
@@ -306,8 +392,8 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 					</div>
 
 					{/* SINGLE ACTIVE DETAIL CARD (Compact) */}
-					<div key={activeCat.id} className="relative z-20 flex-1 animate-spring-in max-w-3xl mx-auto w-full min-h-0">
-						<div className="bg-white/5 border border-white/10 rounded-3xl p-5 md:p-8 backdrop-blur-sm flex flex-col justify-between h-full">
+					<div key={activeCat.id} className="relative z-20 animate-spring-in max-w-3xl mx-auto w-full">
+						<div className="bg-white/5 border border-white/10 rounded-3xl p-5 md:p-8 backdrop-blur-sm flex flex-col gap-5">
 							
 							{/* Card Header */}
 							<div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
@@ -320,21 +406,17 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 									</div>
 									<div>
 										<h2 className="text-xl md:text-2xl font-bold text-white">{activeCat.title}</h2>
-										<div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold text-amber-50/70">
-											<Clock size={10} />
-											Last Active: {({
-												'loan': '2 mins ago',
-												'hr': '15 mins ago',
-												'compliance': '1 hour ago',
-												'operations': 'Just now',
-											} as Record<string, string>)[activeCat.id] || 'Just now'}
+										<div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-[11px] font-bold text-amber-50/70">
+											<Clock size={12} />
+											Last Active: {lastActive}
 										</div>
 									</div>
 								</div>
 
 								<div className="text-center md:text-right">
-									<div className="text-3xl md:text-4xl font-black text-white tabular-nums">{activeCat.total}</div>
-									<div className="text-[10px] font-bold uppercase tracking-widest text-amber-50/50 mt-1">Total Cases</div>
+									<div className="text-3xl md:text-4xl font-black text-amber-400 tabular-nums">{activeCat.pending}</div>
+									<div className="text-[11px] font-bold uppercase tracking-widest text-amber-50/50 mt-1">Pending</div>
+									<div className="text-[11px] font-bold text-amber-50/50 mt-1">{activeCat.total} total cases</div>
 								</div>
 							</div>
 
@@ -352,15 +434,15 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 								<div className="grid grid-cols-3 gap-3 text-center">
 									<div className="p-2 rounded-xl bg-white/5 border border-white/5">
 										<div className="text-base font-black" style={{ color: config.positive }}>{activeCat.approved}</div>
-										<div className="text-[9px] font-bold uppercase tracking-wider text-amber-50/50">{config.posLabel}</div>
+										<div className="text-[11px] font-bold uppercase tracking-wider text-amber-50/50">{config.posLabel}</div>
 									</div>
 									<div className="p-2 rounded-xl bg-white/5 border border-white/5">
 										<div className="text-base font-black" style={{ color: config.negative }}>{activeCat.declined}</div>
-										<div className="text-[9px] font-bold uppercase tracking-wider text-amber-50/50">{config.negLabel}</div>
+										<div className="text-[11px] font-bold uppercase tracking-wider text-amber-50/50">{config.negLabel}</div>
 									</div>
 									<div className="p-2 rounded-xl bg-white/5 border border-white/5">
-										<div className="text-base font-black text-amber-400">{activeCat.pending || 0}</div>
-										<div className="text-[9px] font-bold uppercase tracking-wider text-amber-50/50">Pending</div>
+										<div className="text-base font-black text-amber-400">{activeCat.pending}</div>
+										<div className="text-[11px] font-bold uppercase tracking-wider text-amber-50/50">Pending</div>
 									</div>
 								</div>
 							</div>
@@ -368,9 +450,9 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 							{/* Primary CTA Button (Reverted to original state logic) */}
 							<button
 								onClick={() => setSelectedCategory(activeCat.id)}
-								className="cursor-pointer w-full bg-amber-400 hover:bg-amber-300 text-[#1a100e] font-black text-base uppercase tracking-wider py-3 rounded-2xl transition-all duration-300 hover:scale-[1.02] hover:shadow-xl hover:shadow-amber-400/20 flex items-center justify-center gap-3"
+								className="cursor-pointer w-full bg-amber-400 hover:bg-amber-300 text-[#1a100e] font-black text-base uppercase tracking-wider py-3 rounded-2xl transition-all duration-300 hover:shadow-xl hover:shadow-amber-400/20 flex items-center justify-center gap-3"
 							>
-								Login to {activeCat.title} Queue
+								Open {activeCat.title} queue
 								<ArrowLeft className="rotate-180" size={18} />
 							</button>
 
@@ -391,6 +473,35 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 		{ value: currentCategory.declined, color: config.negative, label: config.negLabel },
 		{ value: currentCategory.pending, color: '#f59e0b', label: 'Pending' }, // Amber-500 for pending
 	];
+
+	// --- Derived case details (shared by all 4 consoles) ---
+	const confidencePct = Math.round((activeCase?.model_output.confidence || 0) * 100);
+	const aiResult = activeCase?.ai_result as any;
+	const aiDecision = aiResult?.decision;
+	const aiStatus: string =
+		(typeof aiDecision === 'object' && aiDecision?.status) ||
+		(typeof aiDecision === 'string' && aiDecision) ||
+		activeCase?.model_output.label ||
+		'Unknown';
+	const aiReasoning: string =
+		activeCase?.explanation.fullReasoning || activeCase?.explanation.summary || '';
+	const riskScore: number | null =
+		typeof aiResult?.key_metrics?.risk_score === 'number' ? aiResult.key_metrics.risk_score : null;
+	const approvalProb: number | null =
+		typeof aiResult?.key_metrics?.approval_probability === 'number'
+			? Math.round(aiResult.key_metrics.approval_probability * 100)
+			: null;
+	const criticalFactors: string[] = aiResult?.key_metrics?.critical_factors || [];
+	const suggestedTone = statusTone(aiStatus);
+	const riskTone = riskScore === null ? statusTone('') : riskScore >= 70 ? statusTone('high risk') : riskScore >= 40 ? statusTone('flag') : statusTone('low risk');
+
+	// Highlight grid fields + remaining secondary fields
+	const highlightKeys = activeCase ? HIGHLIGHT_FIELDS[activeCase.domain] || [] : [];
+	const inputEntries: [string, any][] = activeCase ? Object.entries(activeCase.input_features || {}) : [];
+	const highlightEntries = highlightKeys
+		.map(k => inputEntries.find(([key]) => key === k))
+		.filter((e): e is [string, any] => !!e);
+	const secondaryEntries = inputEntries.filter(([k]) => !highlightKeys.includes(k));
 
 	return (
 		<div className="h-screen bg-[#1a100e] text-amber-50 flex flex-col overflow-hidden relative">
@@ -557,86 +668,106 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 				{/* DETAIL PANEL */}
 				<div className="flex-1 h-full bg-[#150d0b] relative overflow-y-auto">
 					{activeCase ? (
-						<div className="flex flex-col h-full p-8 md:p-12">
-							{/* Detail Header */}
-							<div className="flex justify-between items-center mb-6">
-								<div>
-									<h2 className="text-4xl font-black text-white mb-2">Decision #DETAILS</h2>
-									<div className="flex gap-4 items-center">
-										<span className="text-amber-500 font-mono">{activeCase.decision_id}</span>
-										<span className="bg-amber-900/50 text-amber-200 text-[10px] uppercase font-bold px-2 py-1 rounded">{activeCase.domain}</span>
-										{/* Override Badge */}
+						<div className="flex flex-col gap-8 p-8 md:p-12">
+							{/* ===== HEADER: CLIENT IDENTITY ===== */}
+							<div className="flex flex-col xl:flex-row xl:items-start justify-between gap-6 pb-6 border-b border-amber-900/30">
+								<div className="min-w-0">
+									<div className="flex items-center gap-3 flex-wrap mb-3">
+										<span className="text-[11px] font-black uppercase tracking-[0.2em] text-amber-500/70">Client Details</span>
+										<span className="bg-amber-900/40 text-amber-200 text-[10px] uppercase font-bold px-2 py-0.5 rounded">{activeCase.domain}</span>
 										{(activeCase as any).is_override && (
-											<span className="bg-orange-500/20 border border-orange-500 text-orange-500 text-[10px] uppercase font-bold px-3 py-1 rounded-full animate-pulse">
+											<span className="bg-orange-500/15 border border-orange-500/60 text-orange-400 text-[10px] uppercase font-bold px-2.5 py-0.5 rounded-full">
 												⚠ Override
 											</span>
 										)}
-										<div className="flex gap-2">
-											<button
-												onClick={() => {
-													const dataStr = "data:text/plain;charset=utf-8," + encodeURIComponent(
-														`Application History\n` +
-														`ID: ${activeCase.decision_id}\n` +
-														`Applicant: ${activeCase.applicant_name || activeCase.input_features?.applicant_id || "Unknown"}\n` +
-														`Date: ${new Date().toLocaleString()}\n` +
-														`----------------------------------------\n\n` +
-														JSON.stringify(activeCase, null, 2)
-													);
-													const downloadAnchorNode = document.createElement('a');
-													downloadAnchorNode.setAttribute("href", dataStr);
-													downloadAnchorNode.setAttribute("download", `application_${activeCase.decision_id}.txt`);
-													document.body.appendChild(downloadAnchorNode);
-													downloadAnchorNode.click();
-													downloadAnchorNode.remove();
-												}}
-												className="px-3 py-2 hover:bg-amber-500/20 rounded-lg text-amber-500 transition-all flex items-center gap-2 text-sm font-bold border border-amber-500/30"
-												title="Download Text Summary"
-											>
-												<Download size={16} /> TXT
-											</button>
-											<button
-												onClick={() => {
-													const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(activeCase, null, 2));
-													const downloadAnchorNode = document.createElement('a');
-													downloadAnchorNode.setAttribute("href", dataStr);
-													downloadAnchorNode.setAttribute("download", `application_${activeCase.decision_id}.json`);
-													document.body.appendChild(downloadAnchorNode);
-													downloadAnchorNode.click();
-													downloadAnchorNode.remove();
-												}}
-												className="px-3 py-2 hover:bg-amber-500/20 rounded-lg text-amber-500 transition-all flex items-center gap-2 text-sm font-bold border border-amber-500/30"
-												title="Download JSON Data"
-											>
-												<Download size={16} /> JSON
-											</button>
-										</div>
+									</div>
+									<h2 className="text-3xl md:text-4xl font-black text-white leading-tight truncate">
+										{activeCase.applicant_name || activeCase.input_features?.applicant_id || 'Unknown Client'}
+									</h2>
+									<div className="flex items-center gap-4 mt-2 text-xs text-amber-500/60 font-medium">
+										<span className="inline-flex items-center gap-1.5"><Clock size={12} /> {activeCase.timestamp ? new Date(activeCase.timestamp).toLocaleString() : '—'}</span>
 									</div>
 								</div>
 
-								{/* Centered Large-ish Confidence Donut, shifted right */}
-								<div className="flex items-center gap-6 bg-[#291d1a] p-4 rounded-[2rem] border border-amber-900/30 pr-10">
-									<DonutChart
-										size={100} thickness={10}
-										centerLabel={`${Math.round((activeCase.model_output.confidence || 0) * 100)}%`}
-										centerSubLabel="CONF"
-										data={[
-											{ value: (activeCase.model_output.confidence || 0), color: '#f59e0b' }, // Amber confidence
-											{ value: 1 - (activeCase.model_output.confidence || 0), color: '#1a100e' }
-										]}
-									/>
-									<div className="text-right">
-										<div className="text-sm text-amber-500/50 font-bold uppercase mb-1">Model Confidence</div>
-										<div className="text-2xl font-black text-white">{activeCase.model_output.label}</div>
+								<div className="flex items-center gap-2 flex-shrink-0">
+									<button
+										onClick={() => {
+											const dataStr = "data:text/plain;charset=utf-8," + encodeURIComponent(
+												`Application History\n` +
+												`ID: ${activeCase.decision_id}\n` +
+												`Client: ${activeCase.applicant_name || activeCase.input_features?.applicant_id || "Unknown"}\n` +
+												`Date: ${new Date().toLocaleString()}\n` +
+												`----------------------------------------\n\n` +
+												JSON.stringify(activeCase, null, 2)
+											);
+											const a = document.createElement('a');
+											a.setAttribute("href", dataStr);
+											a.setAttribute("download", `application_${activeCase.decision_id}.txt`);
+											document.body.appendChild(a);
+											a.click();
+											a.remove();
+										}}
+										className="px-3 py-2 hover:bg-amber-500/20 rounded-lg text-amber-500 transition-all flex items-center gap-2 text-sm font-bold border border-amber-500/30"
+										title="Download Text Summary"
+									>
+										<Download size={16} /> TXT
+									</button>
+									<button
+										onClick={() => {
+											const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(activeCase, null, 2));
+											const a = document.createElement('a');
+											a.setAttribute("href", dataStr);
+											a.setAttribute("download", `application_${activeCase.decision_id}.json`);
+											document.body.appendChild(a);
+											a.click();
+											a.remove();
+										}}
+										className="px-3 py-2 hover:bg-amber-500/20 rounded-lg text-amber-500 transition-all flex items-center gap-2 text-sm font-bold border border-amber-500/30"
+										title="Download JSON Data"
+									>
+										<Download size={16} /> JSON
+									</button>
+								</div>
+							</div>
+
+							{/* ===== KPI ROW: MODEL CONFIDENCE (replaces donut) ===== */}
+							<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+								{/* Confidence progress card */}
+								<div className="md:col-span-2 bg-[#291d1a] border border-amber-900/30 rounded-2xl p-6">
+									<div className="flex items-baseline justify-between mb-3">
+										<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70">Model Confidence</div>
+										<div className="text-3xl md:text-4xl font-black text-white tabular-nums leading-none">{confidencePct}%</div>
+									</div>
+									<div className="h-3 w-full rounded-full bg-black/40 overflow-hidden">
+										<div className="h-full rounded-full bg-amber-400 transition-all duration-500" style={{ width: `${Math.min(100, Math.max(0, confidencePct))}%` }} />
+									</div>
+									<div className="flex items-center justify-between mt-3">
+										<span className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${suggestedTone.text}`}>
+											<span className={`w-2 h-2 rounded-full ${suggestedTone.dot}`} /> {aiStatus}
+										</span>
+										<span className="text-[11px] font-bold text-amber-500/60 uppercase tracking-wider">Automated Assessment</span>
+									</div>
+								</div>
+
+								{/* Risk score card */}
+								<div className={`rounded-2xl p-6 border ${riskTone.border} ${riskTone.bg} flex flex-col justify-between`}>
+									<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70">Risk Score</div>
+									<div className="text-4xl font-black tabular-nums leading-none mt-2">
+										<span className={riskTone.text}>{riskScore === null ? 'N/A' : riskScore}</span>
+										{riskScore !== null && <span className="text-base font-bold text-amber-500/60 ml-1">/ 100</span>}
+									</div>
+									<div className={`mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${riskTone.text}`}>
+										<span className={`w-2 h-2 rounded-full ${riskTone.dot}`} /> {riskScore === null ? 'Unavailable' : riskScore >= 70 ? 'High Risk' : riskScore >= 40 ? 'Moderate Risk' : 'Low Risk'}
 									</div>
 								</div>
 							</div>
 
-							{/* PENDING ACTIONS */}
+							{/* ===== PENDING ACTIONS ===== */}
 							{activeCase.model_output.label === 'Pending' && (
-								<div className="mb-6 bg-amber-500/10 border border-amber-500/50 p-6 rounded-2xl flex items-center justify-between animate-pulse-slow">
+								<div className="bg-amber-500/10 border border-amber-500/50 p-6 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
 									<div>
 										<h3 className="text-xl font-bold text-amber-400 mb-1">Needs Review</h3>
-										<p className="text-amber-100/70 text-sm">This application is awaiting human decision.</p>
+										<p className="text-amber-100/70 text-sm">This application is awaiting a human decision.</p>
 									</div>
 									<div className="flex gap-4">
 										<button onClick={() => handleAction('Denied')} className="px-6 py-3 bg-red-500/20 hover:bg-red-500 hover:text-white border border-red-500 text-red-500 rounded-xl font-black uppercase transition-all flex items-center gap-2"><X size={18} /> Deny</button>
@@ -645,138 +776,144 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 								</div>
 							)}
 
-							{/* AI EXPLANATION - PROMINENT TOP SECTION */}
-							<div className="mb-8">
+							{/* ===== AI EXPLANATION: STRUCTURED ===== */}
+							<section>
 								<div className="flex items-center justify-between mb-4">
-									<h3 className="text-2xl font-black uppercase tracking-wide text-amber-400 flex items-center gap-3">
-										<AlertCircle size={28} /> AI Explanation
+									<h3 className="text-sm font-black uppercase tracking-[0.18em] text-amber-500/70 flex items-center gap-2">
+										<AlertCircle size={16} /> AI Explanation
 									</h3>
 									<button
-										onClick={() => setExplanationEditorState({
+										onClick={() => setExplanationEditorState(prev => ({
+											...prev,
 											isOpen: true,
 											mode: 'edit',
-											initialText: activeCase.explanation.fullReasoning || activeCase.explanation.summary
-										})}
+											initialText: activeCase.explanation.fullReasoning || activeCase.explanation.summary,
+											counterfactuals: []
+										}))}
 										className="p-2 hover:bg-amber-500/20 rounded-lg text-amber-500 transition-all flex items-center gap-2 text-sm font-bold"
 									>
-										<Edit size={16} /> Edit Explanation
+										<Edit size={16} /> Edit
 									</button>
 								</div>
-								<div className="bg-gradient-to-br from-[#291d1a] to-[#1a100e] rounded-3xl p-8 border-2 border-amber-500/40 shadow-2xl">
-									<p className="text-lg text-gray-200 leading-relaxed mb-8 font-medium">"{activeCase.explanation.fullReasoning || activeCase.explanation.summary}"</p>
+								<div className="bg-[#1f1613] rounded-2xl border border-amber-900/40 divide-y divide-amber-900/30 overflow-hidden">
+									{/* Row 1: AI Suggestion */}
+									<div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+										<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70">AI Suggestion</div>
+										<span className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full border text-sm font-black uppercase tracking-wider ${suggestedTone.bg} ${suggestedTone.border} ${suggestedTone.text}`}>
+											<span className={`w-2 h-2 rounded-full ${suggestedTone.dot}`} /> {aiStatus}
+										</span>
+									</div>
 
-									{/* Counterfactuals Display - More Prominent */}
-									{(activeCase as any).ai_result?.counterfactuals && (activeCase as any).ai_result.counterfactuals.length > 0 && (
-										<div className="pt-6 border-t-2 border-amber-900/40">
-											<p className="text-base text-amber-300 uppercase font-black mb-4 flex items-center gap-2">
-												💡 Recommended Steps to Improve
-											</p>
-											<div className="space-y-3">
-												{(activeCase as any).ai_result.counterfactuals.slice(0, 5).map((cf: any, i: number) => (
-													<div key={i} className="text-base text-amber-100 leading-relaxed bg-amber-500/10 p-4 rounded-xl border border-amber-500/20 hover:bg-amber-500/15 transition-colors">
-														{typeof cf === 'string' ? cf : JSON.stringify(cf)}
-													</div>
+									{/* Row 2: Based on Automated Analysis */}
+									<div className="p-6">
+										<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-2">Based on Automated Analysis</div>
+										<p className="text-lg text-gray-100 leading-relaxed font-medium">{aiReasoning || 'No analysis available for this application.'}</p>
+									</div>
+
+									{/* Row 3: Risk score + approval probability metrics */}
+									<div className="p-6 grid grid-cols-2 md:grid-cols-3 gap-4">
+										<div>
+											<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-1">Risk Score</div>
+											<div className={`text-2xl font-black tabular-nums ${riskTone.text}`}>{riskScore === null ? 'N/A' : riskScore}</div>
+										</div>
+										<div>
+											<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-1">Approval Probability</div>
+											<div className="text-2xl font-black tabular-nums text-white">{approvalProb === null ? 'N/A' : `${approvalProb}%`}</div>
+										</div>
+										<div>
+											<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-1">Critical Factors</div>
+											<div className="text-2xl font-black tabular-nums text-white">{criticalFactors.length}</div>
+										</div>
+									</div>
+
+									{/* Row 4: Detailed analysis as bullets */}
+									{criticalFactors.length > 0 && (
+										<div className="p-6">
+											<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-3">Detailed Analysis</div>
+											<ul className="space-y-2.5">
+												{criticalFactors.map((factor: string, i: number) => (
+													<li key={i} className="flex gap-3 text-base text-amber-100/90 leading-relaxed">
+														<span className="mt-2 w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0" />
+														<span>{factor}</span>
+													</li>
 												))}
-											</div>
+											</ul>
 										</div>
 									)}
 
-									{/* Fallback if no structured counterfactuals */}
-									{!(activeCase as any).ai_result?.counterfactuals?.length && activeCase.counterfactual && activeCase.counterfactual !== 'N/A' && (
-										<div className="pt-6 border-t-2 border-amber-900/40">
-											<p className="text-base text-amber-300 uppercase font-black mb-3">Alternative Recommendation</p>
-											<p className="text-base text-amber-100 leading-relaxed">{activeCase.counterfactual}</p>
+									{/* Row 5: Recommended steps */}
+									{aiResult?.counterfactuals?.length > 0 && (
+										<div className="p-6">
+											<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-3">Recommended Steps to Improve</div>
+											<ol className="space-y-2.5">
+												{aiResult.counterfactuals.slice(0, 5).map((cf: any, i: number) => (
+													<li key={i} className="flex gap-3 text-base text-amber-100/90 leading-relaxed">
+														<span className="text-amber-500 font-black flex-shrink-0 w-4 text-right">{i + 1}.</span>
+														<span>{typeof cf === 'string' ? cf : JSON.stringify(cf)}</span>
+													</li>
+												))}
+											</ol>
+										</div>
+									)}
+
+									{/* Fallback counterfactual */}
+									{!aiResult?.counterfactuals?.length && activeCase.counterfactual && activeCase.counterfactual !== 'N/A' && (
+										<div className="p-6">
+											<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-2">Alternative Recommendation</div>
+											<p className="text-base text-amber-100/90 leading-relaxed">{activeCase.counterfactual}</p>
 										</div>
 									)}
 								</div>
-							</div>
+							</section>
 
-							{/* Main Content Grid - SECONDARY POSITION */}
-							<div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mb-auto">
-
-								{/* Features (Takes up 2 cols) */}
-								<div className="lg:col-span-2 space-y-6">
-									<h3 className="text-sm font-black uppercase tracking-widest text-amber-500/70 mb-4">
-										Application Data
-									</h3>
-
-									{/* Key Metrics Section */}
-									{(activeCase as any).ai_result?.key_metrics && (
-										<div>
-											<h4 className="text-xs font-black uppercase tracking-widest text-amber-500/60 mb-4 flex items-center gap-2">
-												📊 Key Metrics
-											</h4>
-											<div className="grid grid-cols-3 gap-4">
-												<div className="bg-[#1a100e] p-4 rounded-2xl border border-amber-900/30">
-													<div className="text-[10px] uppercase font-bold text-amber-500/60 mb-1">Risk Score</div>
-													<div className="text-2xl font-black text-amber-100">
-														{(activeCase as any).ai_result?.key_metrics?.risk_score || 'N/A'}
-													</div>
-												</div>
-												<div className="bg-[#1a100e] p-4 rounded-2xl border border-amber-900/30">
-													<div className="text-[10px] uppercase font-bold text-amber-500/60 mb-1">Approval Probability</div>
-													<div className="text-2xl font-black text-amber-100">
-														{((activeCase as any).ai_result?.key_metrics?.approval_probability * 100).toFixed(0) || 'N/A'}%
-													</div>
-												</div>
-												<div className="bg-[#1a100e] p-4 rounded-2xl border border-amber-900/30">
-													<div className="text-[10px] uppercase font-bold text-amber-500/60 mb-1">Critical Factors</div>
-													<div className="text-sm font-medium text-amber-100">
-														{(activeCase as any).ai_result?.key_metrics?.critical_factors?.length || 0}
-													</div>
-												</div>
+							{/* ===== KEY APPLICATION HIGHLIGHTS ===== */}
+							{highlightEntries.length > 0 && (
+								<section>
+									<h3 className="text-sm font-black uppercase tracking-[0.18em] text-amber-500/70 mb-4">Key Application Highlights</h3>
+									<div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+										{highlightEntries.map(([key, val]) => (
+											<div key={key} className="bg-[#1f1613] p-5 rounded-2xl border border-amber-900/30">
+												<div className="text-[11px] uppercase font-bold tracking-wider text-amber-500/60 mb-2">{humanizeKey(key)}</div>
+												<div className="text-xl md:text-2xl font-black text-white truncate" title={String(val)}>{formatFieldValue(key, val)}</div>
 											</div>
-											{(activeCase as any).ai_result?.key_metrics?.critical_factors?.length > 0 && (
-												<div className="mt-3 bg-[#1a100e]/50 p-4 rounded-xl border border-amber-900/20">
-													<div className="text-[10px] uppercase font-bold text-amber-500/60 mb-2">Critical Factors:</div>
-													<div className="flex flex-wrap gap-2">
-														{(activeCase as any).ai_result.key_metrics.critical_factors.map((factor: string, i: number) => (
-															<span key={i} className="px-3 py-1 bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs rounded-full">
-																{factor}
-															</span>
-														))}
-													</div>
-												</div>
-											)}
-										</div>
-									)}
+										))}
+									</div>
+								</section>
+							)}
 
-									{/* Application Features */}
-									<div className="grid grid-cols-2 gap-4">
-										{Object.entries(activeCase.input_features).slice(0, 8).map(([key, val]) => (
-											<div key={key} className="bg-[#1a100e] p-5 rounded-2xl border border-amber-900/30 hover:border-amber-500/30 transition-colors">
-												<div className="text-[10px] uppercase font-bold text-amber-500/60 mb-1">{key.replace(/_/g, ' ')}</div>
-												<div className="text-base font-medium text-amber-100 truncate" title={String(val)}>{String(val)}</div>
+							{/* ===== SECONDARY FIELDS + FAIRNESS ===== */}
+							<div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+								<div className="lg:col-span-2">
+									<h3 className="text-sm font-black uppercase tracking-[0.18em] text-amber-500/70 mb-4">Application Data</h3>
+									<div className="bg-[#1f1613] rounded-2xl border border-amber-900/30 divide-y divide-amber-900/20">
+										{secondaryEntries.length === 0 && (
+											<div className="p-5 text-sm text-amber-500/50">No additional fields.</div>
+										)}
+										{secondaryEntries.map(([key, val]) => (
+											<div key={key} className="flex items-center justify-between gap-6 px-5 py-3.5">
+												<span className="text-sm font-medium text-amber-500/70">{humanizeKey(key)}</span>
+												<span className="text-sm font-bold text-amber-50 text-right truncate" title={String(val)}>{formatFieldValue(key, val)}</span>
 											</div>
 										))}
 									</div>
 								</div>
 
-								{/* Summary Panel - Right sidebar */}
-								<div className="lg:col-span-1 space-y-6">
-									<h3 className="text-sm font-black uppercase tracking-widest text-amber-500/70 mb-4">
-										Quick Summary
-									</h3>
-									<div className="bg-[#1a100e] p-5 rounded-2xl border border-amber-900/30">
-										<div className="text-xs uppercase font-bold text-amber-500/60 mb-2">Status</div>
-										<div className="text-xl font-black text-amber-100">{activeCase.model_output.label}</div>
+								<div className="lg:col-span-1 space-y-4">
+									<h3 className="text-sm font-black uppercase tracking-[0.18em] text-amber-500/70 mb-4">Assessment Summary</h3>
+									<div className="bg-[#1f1613] p-5 rounded-2xl border border-amber-900/30">
+										<div className="text-[11px] uppercase font-bold tracking-wider text-amber-500/60 mb-2">Status</div>
+										<div className={`text-lg font-black ${suggestedTone.text}`}>{aiStatus}</div>
 									</div>
-									<div className="bg-[#1a100e] p-5 rounded-2xl border border-amber-900/30">
-										<div className="text-xs uppercase font-bold text-amber-500/60 mb-2">Confidence</div>
-										<div className="text-xl font-black text-amber-100">
-											{Math.round((activeCase.model_output.confidence || 0) * 100)}%
-										</div>
+									<div className="bg-[#1f1613] p-5 rounded-2xl border border-amber-900/30">
+										<div className="text-[11px] uppercase font-bold tracking-wider text-amber-500/60 mb-2">Approval Probability</div>
+										<div className="text-lg font-black text-white">{approvalProb === null ? 'N/A' : `${approvalProb}%`}</div>
 									</div>
-									{(activeCase as any).ai_result?.fairness && (
-										<div className="bg-[#1a100e] p-5 rounded-2xl border border-amber-900/30">
-											<div className="text-xs uppercase font-bold text-amber-500/60 mb-2">Fairness</div>
-											<div className="text-sm font-medium text-amber-100 mb-1">
-												{(activeCase as any).ai_result.fairness.assessment}
-											</div>
-											{(activeCase as any).ai_result.fairness.concerns && (
-												<div className="text-xs text-amber-300/60 mt-2">
-													{(activeCase as any).ai_result.fairness.concerns}
-												</div>
+									{aiResult?.fairness && (
+										<div className="bg-[#1f1613] p-5 rounded-2xl border border-amber-900/30">
+											<div className="text-[11px] uppercase font-bold tracking-wider text-amber-500/60 mb-2">Fairness</div>
+											<div className="text-sm font-medium text-amber-50 mb-1">{aiResult.fairness.assessment}</div>
+											{aiResult.fairness.concerns && (
+												<div className="text-xs text-amber-300/60 mt-2">{aiResult.fairness.concerns}</div>
 											)}
 										</div>
 									)}

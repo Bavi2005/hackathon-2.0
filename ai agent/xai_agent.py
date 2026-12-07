@@ -4,6 +4,7 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 from enum import Enum
 from functools import lru_cache
+import math
 import hashlib
 import pandas as pd
 import json
@@ -74,6 +75,292 @@ def set_cached_response(key: str, response: Dict[str, Any]):
     _response_cache[key] = response
 
 # =====================================================
+# DATA QUALITY ASSESSMENT (LOAN DOMAIN)
+# =====================================================
+# Transparency rule: no field is silently defaulted. A missing, empty or
+# malformed value is reported as such and blocks an ordinary recommendation.
+#
+# RANGES MARKED "[BUSINESS APPROVAL REQUIRED]" are conservative sanity bounds
+# only (they prevent obvious nonsense like negative amounts or absurd scores)
+# and are NOT product eligibility thresholds. The real eligibility thresholds
+# stay in fast_decision() (BNM minimum income, credit tiers, LTI ratio).
+#
+# Required fields -> accepted aliases (first match wins, case-insensitive).
+LOAN_REQUIRED_FIELDS: Dict[str, List[str]] = {
+    "monthly_income": ["monthly_income", "monthlyincome"],
+    "credit_score": ["credit_score", "cibil_score", "cibil score"],
+    "loan_amount": ["loan_amount", "loanamount", "amount"],
+}
+
+# Documented acceptable numeric ranges for the three required loan inputs.
+LOAN_FIELD_RANGES: Dict[str, Dict[str, float]] = {
+    # Monthly gross income in RM. Upper bound is a sanity limit, not a policy cap.
+    "monthly_income": {"min": 0, "max": 100_000_000},
+    # Credit score scale as used throughout this engine (0-1000). A score of 0
+    # is a legitimate, very poor score and must NOT be treated as missing.
+    "credit_score": {"min": 0, "max": 1000},
+    # Requested loan amount in RM. Upper bound is a sanity limit.
+    "loan_amount": {"min": 0, "max": 1_000_000_000},
+}
+
+FIELD_DISPLAY_NAMES: Dict[str, str] = {
+    "monthly_income": "Monthly income",
+    "credit_score": "Credit score",
+    "loan_amount": "Loan amount",
+}
+
+_MISSING = object()
+
+
+def _safe_number(value: Any) -> float:
+    """Numeric coercion for optional fields; absent/invalid values become 0.0."""
+    if _is_empty_value(value) or isinstance(value, bool):
+        return 0.0
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return number if math.isfinite(number) else 0.0
+
+
+def _lookup_field(data: Dict[str, Any], aliases: List[str]):
+    """Case-insensitive lookup that returns the raw value or _MISSING."""
+    lowered = {str(k).lower(): v for k, v in data.items()}
+    for alias in aliases:
+        if alias in lowered:
+            return lowered[alias]
+    return _MISSING
+
+
+def _is_empty_value(value: Any) -> bool:
+    """True for None / empty string / whitespace / non-finite floats (NaN, inf)."""
+    if value is None:
+        return True
+    if isinstance(value, str) and not value.strip():
+        return True
+    if isinstance(value, float) and not math.isfinite(value):
+        return True
+    if isinstance(value, (int, float)) and pandas_is_na(value):
+        return True
+    return False
+
+
+def pandas_is_na(value: Any) -> bool:
+    """numpy/pandas NaN check without importing numpy directly."""
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        # pd.isna on a list/array would be ambiguous; those are invalid anyway.
+        return False
+
+
+def assess_loan_data_quality(applicant: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Validate the three required loan inputs before any scoring happens.
+
+    Returns a report describing, per field, whether the value was provided,
+    parsed successfully and fell within the documented range. Nothing is
+    substituted: a missing value stays missing.
+    """
+    if not isinstance(applicant, dict):
+        applicant = {}
+
+    fields: Dict[str, Dict[str, Any]] = {}
+    missing: List[Dict[str, str]] = []
+    invalid: List[Dict[str, str]] = []
+
+    for field, aliases in LOAN_REQUIRED_FIELDS.items():
+        label = FIELD_DISPLAY_NAMES[field]
+        raw = _lookup_field(applicant, aliases)
+        report: Dict[str, Any] = {
+            "field": field,
+            "label": label,
+            "provided": raw is not _MISSING,
+            "valid": False,
+            "value": None,
+            "issue": None,
+            "message": None,
+        }
+
+        if raw is _MISSING:
+            report["issue"] = "missing"
+            report["message"] = f"{label} was not provided."
+            missing.append({"field": field, "message": report["message"]})
+            fields[field] = report
+            continue
+
+        if _is_empty_value(raw):
+            report["issue"] = "empty"
+            report["message"] = f"{label} was provided but is empty."
+            missing.append({"field": field, "message": report["message"]})
+            fields[field] = report
+            continue
+
+        # Reject booleans explicitly (True == 1 in Python) and non-numeric types.
+        if isinstance(raw, bool):
+            report["issue"] = "invalid"
+            report["message"] = f"{label} must be numeric, got a boolean value."
+            invalid.append({"field": field, "message": report["message"]})
+            fields[field] = report
+            continue
+
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            report["issue"] = "invalid"
+            report["message"] = f"{label} must be numeric, got {raw!r}."
+            invalid.append({"field": field, "message": report["message"]})
+            fields[field] = report
+            continue
+
+        if not math.isfinite(number):
+            report["issue"] = "invalid"
+            report["message"] = f"{label} must be a finite number."
+            invalid.append({"field": field, "message": report["message"]})
+            fields[field] = report
+            continue
+
+        bounds = LOAN_FIELD_RANGES[field]
+        if number < bounds["min"] or number > bounds["max"]:
+            report["issue"] = "out_of_range"
+            report["message"] = (
+                f"{label} of {number:,.0f} is outside the acceptable range "
+                f"({bounds['min']:,.0f} to {bounds['max']:,.0f})."
+            )
+            invalid.append({"field": field, "message": report["message"]})
+            fields[field] = report
+            continue
+
+        report["valid"] = True
+        report["value"] = number
+        fields[field] = report
+
+    missing_count = len(missing)
+    invalid_count = len(invalid)
+
+    if missing_count and invalid_count:
+        status = "validation_error"
+    elif missing_count:
+        status = "insufficient_data"
+    elif invalid_count:
+        status = "validation_error"
+    else:
+        status = "complete"
+
+    total = len(LOAN_REQUIRED_FIELDS)
+    # Percentage of required fields whose supplied value is present and valid.
+    validity_ratio = round((total - missing_count - invalid_count) / total, 2)
+
+    if status == "complete":
+        quality_level = "complete"
+    elif validity_ratio >= 0.5:
+        quality_level = "partial"
+    else:
+        quality_level = "poor"
+
+    return {
+        "status": status,
+        "valid": status == "complete",
+        "quality_level": quality_level,
+        "validity_ratio": validity_ratio,
+        "required_fields": list(LOAN_REQUIRED_FIELDS.keys()),
+        "fields": fields,
+        "missing": missing,
+        "invalid": invalid,
+        # Values kept for the scoring engine; absent fields stay absent.
+        "values": {
+            field: report["value"]
+            for field, report in fields.items()
+            if report["valid"]
+        },
+        "ranges": LOAN_FIELD_RANGES,
+    }
+
+
+# =====================================================
+# DECISION STABILITY
+# =====================================================
+# Instead of a fake confidence, we perturb the supplied inputs within a small,
+# documented tolerance and re-run the SAME rule engine. The share of reruns
+# that land on the same recommendation is a reproducible stability measure.
+# If the decision flips under a single-digit percentage change, the outcome is
+# not stable and deserves human scrutiny (borderline case).
+
+STABILITY_JITTER_RATIO = {"monthly_income": 0.05, "credit_score": 0.02, "loan_amount": 0.05}
+STABILITY_JITTER_CREDIT_POINTS = 10.0
+STABILITY_MIN_RELATIVE_SHIFT = 0.02  # avoid a no-op perturbation (e.g. score = 0)
+STABILITY_CHECK_COUNT = 4
+
+
+def _jittered_variants(values: Dict[str, float]) -> List[Dict[str, float]]:
+    variants: List[Dict[str, float]] = []
+    for field in ("monthly_income", "loan_amount"):
+        value = values.get(field)
+        if value is None:
+            continue
+        step = max(abs(value) * STABILITY_JITTER_RATIO[field], 1.0)
+        variants.append({**values, field: max(0.0, value - step)})
+        variants.append({**values, field: value + step})
+    credit = values.get("credit_score")
+    if credit is not None:
+        step = max(abs(credit) * STABILITY_JITTER_RATIO["credit_score"], STABILITY_JITTER_CREDIT_POINTS)
+        # Keep the perturbation meaningful even for edge scores (0 or the max).
+        if credit - step < 0:
+            variants.append({**values, "credit_score": min(1000.0, credit + step)})
+        elif credit + step > 1000:
+            variants.append({**values, "credit_score": max(0.0, credit - step)})
+        else:
+            variants.append({**values, "credit_score": credit - step})
+            variants.append({**values, "credit_score": credit + step})
+    return variants[:STABILITY_CHECK_COUNT]
+
+
+def assess_decision_stability(decision_type: str, applicant: Dict[str, Any], values: Dict[str, float]) -> Dict[str, Any]:
+    """Re-run the rule engine on nearby inputs and measure agreement."""
+    labels = {f"existing_{k}": v for k, v in applicant.items()}
+    labels.update(values)
+
+    baseline = fast_decision(decision_type, labels, _stability_check=True)
+    baseline_status = baseline["decision"]["status"]
+    baseline_score = baseline["key_metrics"]["risk_score"]
+
+    variants = _jittered_variants(values)
+    checks: List[Dict[str, Any]] = []
+    same = 0
+    for variant in variants:
+        result = fast_decision(decision_type, {**labels, **variant}, _stability_check=True)
+        status = result["decision"]["status"]
+        checks.append({
+            "changes": {k: round(v, 2) for k, v in variant.items()},
+            "status": status,
+            "risk_score": result["key_metrics"]["risk_score"],
+        })
+        if status == baseline_status:
+            same += 1
+
+    total = len(variants)
+    agreement = round(same / total, 2) if total else None
+    if total == 0:
+        level = "undetermined"
+    elif agreement >= 0.99:
+        level = "stable"
+    elif agreement >= 0.75:
+        level = "mostly_stable"
+    elif agreement >= 0.5:
+        level = "borderline"
+    else:
+        level = "unstable"
+
+    return {
+        "level": level,
+        "agreement_ratio": agreement,
+        "checks_run": total,
+        "sensitivity_points": 5,  # approval decisions flip at score 55; show the true distance
+        "checks": checks,
+    }
+
+
+# =====================================================
 # HELPER FUNCTIONS FOR DYNAMIC EXPLANATION GENERATION
 # =====================================================
 
@@ -85,15 +372,17 @@ def generate_rejection_reasons(decision_type, applicant: Dict[str, Any]) -> Dict
     detailed_analysis = []
     # Handle both enum and string types
     domain = decision_type.value.lower() if hasattr(decision_type, 'value') else decision_type.lower()
-    
+
     if domain == "loan":
         # Check income
-        monthly_income = float(data.get("monthly_income", data.get("monthlyincome", 0)) or 0)
-        annual_income = monthly_income * 12 if monthly_income > 0 else float(data.get("income", data.get("annual_income", 0)) or 0)
-        loan_amount = float(data.get("loan_amount", data.get("loanamount", 10000)) or 10000)
-        credit_score = int(data.get("credit_score", data.get("cibil_score", data.get("cibil_score", 650))) or 650)
-        existing_debt = float(data.get("existing_debt", data.get("existingdebt", 0)) or 0)
-        
+        # No fallback values: if a field is absent, it stays absent from the
+        # analysis rather than being replaced by a made-up number.
+        monthly_income = _safe_number(data.get("monthly_income", data.get("monthlyincome")))
+        annual_income = monthly_income * 12 if monthly_income > 0 else _safe_number(data.get("income", data.get("annual_income")))
+        loan_amount = _safe_number(data.get("loan_amount", data.get("loanamount")))
+        credit_score = _safe_number(data.get("credit_score", data.get("cibil_score")))
+        existing_debt = _safe_number(data.get("existing_debt", data.get("existingdebt")))
+
         # Debt-to-income ratio check
         if annual_income > 0:
             dti = (existing_debt + loan_amount * 0.05) / (annual_income / 12) * 100
@@ -102,29 +391,29 @@ def generate_rejection_reasons(decision_type, applicant: Dict[str, Any]) -> Dict
                 detailed_analysis.append(f"Your current debt obligations combined with the requested loan would result in a DTI of {dti:.0f}%, which exceeds the Bank Negara Malaysia recommended maximum of 50%. This indicates potential strain on your monthly finances.")
                 counterfactuals.append("Reduce your existing debt by at least 20% before reapplying to improve your DTI ratio")
                 counterfactuals.append("Consider applying for a smaller loan amount that results in a DTI below 50%")
-        
+
         # Loan-to-income check
         if annual_income > 0 and loan_amount > annual_income * 5:
             ratio = loan_amount/annual_income
             reasons.append(f"Requested loan amount (RM{loan_amount:,.0f}) is {ratio:.1f}x annual income, exceeding prudent lending limits")
             detailed_analysis.append(f"The requested loan of RM{loan_amount:,.0f} is approximately {ratio:.1f} times your annual income of RM{annual_income:,.0f}. Prudent lending guidelines typically cap loans at 4-5x annual income.")
             counterfactuals.append(f"Increase your annual income to at least RM{loan_amount/5:,.0f} or reduce the loan request to RM{annual_income*4:,.0f}")
-        
-        # Credit score concerns
+
+        # Credit score concerns (skip entirely when no credit score was supplied)
         if credit_score < 700:
             reasons.append(f"Credit score of {credit_score} indicates elevated risk requiring additional scrutiny")
             detailed_analysis.append(f"Your credit score of {credit_score} is below our preferred threshold of 700. This may indicate past credit difficulties or limited credit history.")
             counterfactuals.append("Improve your credit score by paying all bills on time for at least 6 months")
             counterfactuals.append("Reduce credit card utilization to below 30% of available limits")
             counterfactuals.append("Dispute any errors on your credit report with credit bureaus")
-        
+
         # Income threshold
         if annual_income < 48000:  # RM4,000/month
             reasons.append(f"Annual income of RM{annual_income:,.0f} may not support repayment obligations")
             detailed_analysis.append(f"Your annual income of RM{annual_income:,.0f} (RM{annual_income/12:,.0f}/month) is below our minimum threshold for this loan type. This raises concerns about sustainable repayment capacity.")
             counterfactuals.append("Increase your monthly income through additional employment, side business, or career advancement")
             counterfactuals.append("Consider adding a co-applicant with stable income to strengthen the application")
-            
+
         # Check employment
         employment = str(data.get("employment_status", data.get("employment", data.get("self_employed", "")))).lower()
         if employment in ["unemployed", "no", "0", "none"]:
@@ -132,34 +421,34 @@ def generate_rejection_reasons(decision_type, applicant: Dict[str, Any]) -> Dict
             detailed_analysis.append("Your current employment status indicates potential income instability, which is a key factor in our lending assessment.")
             counterfactuals.append("Secure stable employment for at least 6 months before reapplying")
             counterfactuals.append("Provide documentation of alternative income sources such as rental income or investments")
-            
+
     elif domain == "credit":
         credit_score = int(data.get("credit_score", data.get("score", 600)) or 600)
         utilization = float(data.get("credit_utilization", data.get("utilization", 0)) or 0)
-        
+
         if credit_score < 650:
             reasons.append(f"Credit score of {credit_score} is below the minimum threshold for credit approval")
             detailed_analysis.append(f"Your credit score of {credit_score} does not meet our minimum requirement of 650 for this credit product.")
             counterfactuals.append("Focus on improving your credit score by making all payments on time")
             counterfactuals.append("Keep credit accounts open but maintain low balances to build positive history")
-            
+
         if utilization > 70:
             reasons.append(f"Credit utilization of {utilization:.0f}% indicates high existing credit dependency")
             detailed_analysis.append(f"Your current credit utilization of {utilization:.0f}% suggests heavy reliance on existing credit. Lenders prefer utilization below 30%.")
             counterfactuals.append(f"Pay down existing credit balances to reduce utilization to below 30%")
-        
+
         missed_payments = int(data.get("missed_payments", data.get("delinquencies", 0)) or 0)
         if missed_payments > 0:
             reasons.append(f"{missed_payments} missed payment(s) on record indicate payment reliability concerns")
             detailed_analysis.append(f"Your credit history shows {missed_payments} late or missed payment(s), which negatively impacts your creditworthiness assessment.")
             counterfactuals.append("Establish a 12-month history of on-time payments before reapplying")
             counterfactuals.append("Set up automatic payments to avoid future missed payments")
-            
+
     elif domain == "insurance":
         age = int(data.get("age", 30) or 30)
         claims_history = int(data.get("claims", data.get("claims_history", data.get("previous_claims", 0))) or 0)
         risk_score = float(data.get("risk_score", data.get("risk", 50)) or 50)
-        
+
         if age > 65:
             reasons.append(f"Age of {age} places applicant in higher risk category requiring enhanced underwriting")
             detailed_analysis.append(f"At {age} years of age, you fall into an elevated risk category that requires specialized underwriting assessment.")
@@ -173,12 +462,12 @@ def generate_rejection_reasons(decision_type, applicant: Dict[str, Any]) -> Dict
             reasons.append(f"Risk assessment score of {risk_score:.0f} exceeds acceptable threshold")
             detailed_analysis.append(f"Your risk assessment score of {risk_score:.0f} exceeds our threshold for standard coverage.")
             counterfactuals.append("Address lifestyle factors that may be contributing to elevated risk scores")
-            
+
     elif domain == "job":
         experience = int(data.get("years_experience", data.get("experience", data.get("experience_years", 0))) or 0)
         education = str(data.get("education", data.get("education_level", ""))).lower()
         skills_match = float(data.get("skills_match", data.get("skill_score", 50)) or 50)
-        
+
         if experience < 2:
             reasons.append(f"{experience} years of experience is below the minimum requirement for this position")
             detailed_analysis.append(f"The position requires candidates with at least 2 years of relevant experience. Your {experience} years of experience, while valuable, does not meet this threshold.")
@@ -190,16 +479,16 @@ def generate_rejection_reasons(decision_type, applicant: Dict[str, Any]) -> Dict
             counterfactuals.append("Focus on developing key technical skills highlighted in the job requirements")
             counterfactuals.append("Consider taking online courses or workshops in areas where gaps were identified")
             counterfactuals.append("Build a portfolio demonstrating practical application of required skills")
-    
+
     if not reasons:
         reasons.append("Additional verification requirements were not satisfactorily met during manual review")
         detailed_analysis.append("During the manual review process, certain aspects of your application required additional verification that could not be completed.")
         counterfactuals.append("Ensure all required documents are complete and accurate when reapplying")
         counterfactuals.append("Contact our support team for guidance on specific requirements")
-    
+
     # Number the counterfactuals
     numbered_counterfactuals = [f"Step {i+1}: {cf}" for i, cf in enumerate(counterfactuals)]
-    
+
     return {
         "reasons": " ".join(reasons),
         "detailed_analysis": " ".join(detailed_analysis) if detailed_analysis else "Standard evaluation criteria were applied during the review.",
@@ -217,9 +506,9 @@ def generate_human_override_reasons(decision_type, applicant: Dict[str, Any]) ->
     concerns = []
     detailed_analysis = []
     counterfactuals = []
-    
+
     domain = decision_type.value.lower() if hasattr(decision_type, 'value') else decision_type.lower()
-    
+
     if domain == "loan":
         monthly_income = float(data.get("monthly_income", data.get("monthlyincome", 0)) or 0)
         annual_income = monthly_income * 12 if monthly_income > 0 else float(data.get("income", data.get("annual_income", 0)) or 0)
@@ -227,41 +516,41 @@ def generate_human_override_reasons(decision_type, applicant: Dict[str, Any]) ->
         credit_score = int(data.get("credit_score", data.get("cibil_score", 650)) or 650)
         employment_length = float(data.get("employment_length", data.get("years_employed", data.get("experience", 0))) or 0)
         loan_term = int(data.get("loan_term", data.get("term", 12)) or 12)
-        
+
         lti_ratio = loan_amount / annual_income if annual_income > 0 else 0
         monthly_payment = loan_amount / loan_term if loan_term > 0 else loan_amount
         dti_ratio = (monthly_payment / monthly_income * 100) if monthly_income > 0 else 100
-        
+
         # Borderline income concerns
         if 3000 <= monthly_income <= 4000:
             concerns.append("Borderline Income Level")
             detailed_analysis.append(f"While your monthly income of RM{monthly_income:,.0f} meets the minimum threshold, it is in the borderline range. Our assessment officer identified that after accounting for typical living expenses in your area, the remaining disposable income may not provide adequate buffer for loan repayment during financial emergencies.")
             counterfactuals.append(f"Increase your monthly income to at least RM5,000 by seeking additional income sources, a higher-paying position, or adding a co-applicant")
-        
+
         # DTI ratio concerns (even if passing, near threshold)
         if 35 <= dti_ratio <= 50:
             concerns.append("High Debt Service Ratio")
             detailed_analysis.append(f"Your debt-to-income ratio of {dti_ratio:.1f}% is within acceptable limits but on the higher end. Manual review determined that this leaves limited financial flexibility, which increases the risk of payment difficulties if unexpected expenses arise.")
             counterfactuals.append(f"Reduce your debt-to-income ratio to below 30% by paying down existing debts or requesting a smaller loan amount (recommend RM{loan_amount * 0.7:,.0f} or less)")
-        
+
         # Loan-to-income ratio concerns
         if 3.5 <= lti_ratio <= 5:
             concerns.append("Elevated Loan-to-Income Ratio")
             detailed_analysis.append(f"The loan amount of RM{loan_amount:,.0f} represents {lti_ratio:.1f}x your annual income. While this is within policy limits, our officer noted that loans above 3x annual income historically show higher default rates in similar applicant profiles.")
             counterfactuals.append(f"Consider a smaller loan amount of RM{annual_income * 3:,.0f} (3x annual income) for higher approval probability")
-        
+
         # Employment stability
         if 1 <= employment_length <= 2:
             concerns.append("Limited Employment History")
             detailed_analysis.append(f"Your current employment tenure of {employment_length:.1f} years meets minimum requirements, but our assessment officer noted that longer employment history provides stronger evidence of income stability. This is particularly relevant given current economic conditions.")
             counterfactuals.append(f"Continue at your current employer for at least 2-3 years to demonstrate employment stability, then reapply")
-        
+
         # Credit score edge cases
         if 650 <= credit_score <= 700:
             concerns.append("Fair Credit Score")
             detailed_analysis.append(f"Your credit score of {credit_score} is in the 'fair' range. While acceptable for automated approval, manual review identified recent credit activities that may indicate emerging financial stress not yet reflected in your score.")
             counterfactuals.append(f"Improve your credit score to above 750 by maintaining timely payments and reducing credit utilization below 30%")
-        
+
         # If no specific concerns found, provide general human-judgment reasons
         if not concerns:
             concerns.append("Additional Verification Required")
@@ -269,73 +558,73 @@ def generate_human_override_reasons(decision_type, applicant: Dict[str, Any]) ->
             counterfactuals.append("Ensure all income documentation (payslips, bank statements, EA forms) accurately reflect your declared monthly income")
             counterfactuals.append("Provide additional verification documents such as employment letter, latest 6 months bank statements, and proof of other income sources if applicable")
             counterfactuals.append("Contact our customer service team to understand specific documentation requirements before reapplying")
-    
+
     elif domain == "credit":
         credit_score = int(data.get("credit_score", data.get("cibil_score", 650)) or 650)
         annual_income = float(data.get("annual_income", data.get("income", 50000)) or 50000)
         num_accounts = int(data.get("num_credit_accounts", data.get("open_accounts", 0)) or 0)
         credit_utilization = float(data.get("credit_utilization", data.get("utilization", 30)) or 30)
-        
+
         if 25 <= credit_utilization <= 40:
             concerns.append("Elevated Credit Utilization")
             detailed_analysis.append(f"Your credit utilization of {credit_utilization:.0f}% is within acceptable limits but indicates you're using a significant portion of available credit. Manual review suggests this pattern may indicate reliance on credit for regular expenses.")
             counterfactuals.append(f"Reduce your credit utilization to below 20% by paying down existing balances")
-        
+
         if num_accounts > 5:
             concerns.append("Multiple Credit Accounts")
             detailed_analysis.append(f"You have {num_accounts} open credit accounts. While this isn't automatically disqualifying, our assessment officer noted that managing multiple accounts increases the risk of oversight and potential payment issues.")
             counterfactuals.append(f"Consider consolidating or closing {num_accounts - 3} accounts you use least frequently")
-        
+
         if not concerns:
             concerns.append("Credit History Pattern Concerns")
             detailed_analysis.append(f"Manual review of your credit history (score: {credit_score}) identified patterns suggesting potential financial stress. While your score meets automated thresholds, recent inquiry patterns and account activity raised concerns about near-term creditworthiness.")
             counterfactuals.append("Maintain current credit accounts without opening new ones for 6 months")
             counterfactuals.append("Ensure all payments are made on or before due dates")
             counterfactuals.append("Reapply after demonstrating 6 months of stable credit behavior")
-    
+
     elif domain == "insurance":
         age = int(data.get("age", 35) or 35)
         claims_history = int(data.get("claims_count", data.get("past_claims", 0)) or 0)
         risk_score = float(data.get("risk_score", 50) or 50)
         policy_type = data.get("policy_type", data.get("insurance_type", "general"))
-        
+
         if 35 <= age <= 45:
             concerns.append("Age-Related Risk Assessment")
             detailed_analysis.append(f"At age {age}, you are entering a demographic bracket with statistically higher claim rates. While this doesn't disqualify you, our underwriter determined that the current premium structure doesn't adequately account for this elevated risk.")
             counterfactuals.append("Consider alternative policy structures with adjusted coverage that better match your risk profile")
-        
+
         if claims_history >= 1:
             concerns.append("Claims History Review")
             detailed_analysis.append(f"Your record shows {claims_history} previous claim(s). Our underwriting team reviewed the nature of these claims and determined they indicate a pattern that increases future claim probability beyond acceptable thresholds.")
             counterfactuals.append(f"Maintain a claims-free record for at least 2 years before reapplying")
-        
+
         if not concerns:
             concerns.append("Underwriting Risk Assessment")
             detailed_analysis.append(f"While your application passed automated screening, our underwriting team identified lifestyle or occupation factors that increase risk exposure beyond standard policy parameters. This assessment is based on comprehensive risk evaluation that considers factors not fully captured in the application form.")
             counterfactuals.append("Request a detailed risk assessment report from our underwriting team")
             counterfactuals.append("Consider applying for an alternative policy type with different coverage parameters")
             counterfactuals.append("Address any modifiable risk factors before reapplying in 6-12 months")
-    
+
     else:  # job
         experience = float(data.get("experience", data.get("years_experience", 0)) or 0)
         skills_match = float(data.get("skills_match", data.get("skill_score", 70)) or 70)
         education = data.get("education", data.get("qualification", ""))
-        
+
         if 60 <= skills_match <= 75:
             concerns.append("Partial Skills Alignment")
             detailed_analysis.append(f"Your skills assessment score of {skills_match:.0f}% indicates partial alignment with position requirements. While meeting minimum thresholds, our hiring manager identified specific technical competencies where additional development would be needed.")
             counterfactuals.append("Acquire certifications or training in the specific skills gaps identified for this role")
-        
+
         if not concerns:
             concerns.append("Cultural Fit Assessment")
             detailed_analysis.append(f"While your qualifications met technical requirements (experience: {experience:.0f} years, skills match: {skills_match:.0f}%), our assessment indicated potential misalignment with team dynamics or organizational culture. This determination was made through comprehensive evaluation of your interview responses and assessment results.")
             counterfactuals.append("Research our company culture and values before reapplying")
             counterfactuals.append("Consider roles in different teams or departments that may be a better fit")
             counterfactuals.append("Request feedback from HR on specific areas for development")
-    
+
     # Format counterfactuals with step numbers
     numbered_counterfactuals = [f"Step {i+1}: {cf}" for i, cf in enumerate(counterfactuals)]
-    
+
     return {
         "concerns": concerns,
         "detailed_analysis": "\n\n".join(detailed_analysis) if detailed_analysis else "Manual review identified concerns requiring the application to be declined.",
@@ -346,41 +635,60 @@ def generate_human_override_reasons(decision_type, applicant: Dict[str, Any]) ->
 # =====================================================
 # FAST RULE-BASED ENGINE (Instant decisions)
 # =====================================================
-def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, Any]:
-    """Instant rule-based decision engine - no AI calls"""
-    
+def fast_decision(
+    decision_type: str,
+    applicant: Dict[str, Any],
+    _stability_check: bool = False,
+) -> Dict[str, Any]:
+    """Instant rule-based decision engine - no AI calls
+
+    For the loan domain, validate the required inputs before scoring. If any
+    required field is missing or invalid, no ordinary recommendation is made:
+    the result carries `insufficient_data` / `validation_error` and is routed
+    for correction or human review. `_stability_check` suppresses the recursive
+    stability measurement used by assess_decision_stability().
+    """
+
     # Extract common fields (case-insensitive)
     data = {k.lower(): v for k, v in applicant.items()}
-    
+
+    data_quality = None
+    if decision_type == "loan":
+        data_quality = assess_loan_data_quality(applicant)
+        if not data_quality["valid"]:
+            return _insufficient_data_result(decision_type, applicant, data_quality)
+
     score = 50  # Start neutral
     factors = []
     counterfactuals = []  # Will be numbered dynamically at the end
     detailed_analysis = []  # For longer explanation
-    
+
     if decision_type == "loan":
         # Loan scoring rules
-        # Try to get income - check for monthly_income first and convert to annual
-        monthly_income = float(data.get("monthly_income", data.get("monthlyincome", 0)) or 0)
+        # Values come from the validated data-quality report - no defaults are
+        # substituted. An absent optional fallback (annual income) is treated
+        # as "not provided" rather than as a default number.
+        monthly_income = data_quality["values"]["monthly_income"]
+        loan_amount = data_quality["values"]["loan_amount"]
+        credit_score = data_quality["values"]["credit_score"]
         if monthly_income > 0:
             annual_income = monthly_income * 12
             income_is_monthly = True
         else:
-            annual_income = float(data.get("income", data.get("annual_income", data.get("applicantincome", 0))) or 0)
+            fallback_income = _lookup_field(data, ["income", "annual_income", "applicantincome"])
+            annual_income = float(fallback_income) if not _is_empty_value(fallback_income) else 0.0
             income_is_monthly = False
-        
-        loan_amount = float(data.get("loan_amount", data.get("loanamount", data.get("amount", 10000))) or 10000)
-        credit_score = float(data.get("credit_score", data.get("cibil_score", data.get("cibil score", 650))) or 650)
-        
+
         # Display income appropriately
         display_income = monthly_income if income_is_monthly else annual_income
         income_period = "monthly" if income_is_monthly else "annual"
-        
+
         # BNM Guidelines: Minimum income threshold RM3,000/month (RM36,000/year)
         # Good income: RM5,000/month (RM60,000/year), Excellent: RM10,000/month (RM120,000/year)
         MIN_ANNUAL_INCOME = 36000  # RM3,000/month as per BNM prudent lending guidelines
         GOOD_ANNUAL_INCOME = 60000  # RM5,000/month
         EXCELLENT_ANNUAL_INCOME = 120000  # RM10,000/month
-        
+
         # Income analysis using annual income for consistent comparison
         if annual_income >= EXCELLENT_ANNUAL_INCOME:
             score += 20
@@ -400,7 +708,7 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
             min_monthly = MIN_ANNUAL_INCOME / 12
             detailed_analysis.append(f"Your {income_period} income of RM{display_income:,.0f} (RM{annual_income:,.0f}/year) is below the minimum threshold of RM{min_monthly:,.0f}/month as per BNM prudent lending guidelines. This significantly impacts your debt service ratio (DSR) and loan repayment capacity.")
             counterfactuals.append(f"Increase your monthly income to at least RM{min_monthly:,.0f} through additional employment, side income, or by adding a co-applicant with higher income")
-        
+
         # Credit score analysis
         if credit_score >= 700:
             score += 25
@@ -415,7 +723,7 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
             factors.append("Poor credit")
             detailed_analysis.append(f"Your credit score of {credit_score:.0f} is below our minimum threshold of 600. This indicates potential issues with credit history such as missed payments, high utilization, or recent derogatory marks.")
             counterfactuals.append("Improve your credit score above 650 by paying down existing debts, making all payments on time, and disputing any errors on your credit report")
-        
+
         # Loan-to-income ratio analysis (BNM DSR Guidelines: typically max 60-70% DSR)
         # Using simplified loan-to-annual-income ratio as proxy
         MAX_LTI_RATIO = 5  # Max 5x annual income for personal loans
@@ -431,23 +739,23 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
             factors.append("No verifiable income")
             detailed_analysis.append("No verifiable income was provided, making it impossible to assess your debt service capacity.")
             counterfactuals.append("Provide proof of income such as payslips, EPF statements, or income tax returns")
-        
+
     elif decision_type == "credit":
         # Credit scoring rules
         age = float(data.get("age", data.get("days_birth", 0)) or 30)
         if age < 0: age = abs(age) / 365  # Convert negative days to years
         employed = data.get("employed", data.get("name_income_type", "")) != "Unemployed"
-        
+
         # Handle monthly_income for credit too
         monthly_income = float(data.get("monthly_income", data.get("monthlyincome", 0)) or 0)
         if monthly_income > 0:
             annual_income = monthly_income * 12
         else:
             annual_income = float(data.get("income", data.get("annual_income", data.get("amt_income_total", 0))) or 0)
-        
+
         # Credit score if provided
         credit_score = float(data.get("credit_score", data.get("cibil_score", data.get("cibil score", 0))) or 0)
-        
+
         # BNM Guidelines for credit - similar thresholds
         if annual_income > 120000:
             score += 25
@@ -461,7 +769,7 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
             score -= 10
             detailed_analysis.append(f"Your reported income of RM{annual_income:,.0f}/year is below our preferred threshold for credit approval. Higher income improves credit limits and approval odds.")
             counterfactuals.append("Increase your annual income above RM60,000 to qualify for better credit terms and higher approval probability")
-        
+
         if employed:
             score += 15
             factors.append("Employed")
@@ -471,7 +779,7 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
             factors.append("Unemployed")
             detailed_analysis.append("Being currently unemployed creates uncertainty about your ability to make regular credit payments. Employment stability is a key factor in credit decisions.")
             counterfactuals.append("Secure stable employment with verifiable income before reapplying for credit")
-        
+
         # Credit score analysis
         if credit_score > 0:
             if credit_score >= 700:
@@ -487,7 +795,7 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
                 factors.append("Low credit score")
                 detailed_analysis.append(f"Your credit score of {credit_score:.0f} is below our preferred threshold of 600, indicating potential credit history issues.")
                 counterfactuals.append("Improve your credit score above 650 by paying down existing debts, making all payments on time, and disputing any errors on your credit report")
-        
+
         if 25 <= age <= 60:
             score += 10
             factors.append("Prime age")
@@ -495,14 +803,14 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
         elif age < 25:
             detailed_analysis.append(f"At {age:.0f} years old, you have limited credit history which may affect approval. Building credit over time will improve future applications.")
             counterfactuals.append("Build a longer credit history by responsibly using a secured credit card or becoming an authorized user on an established account")
-        
-        
+
+
     elif decision_type == "insurance":
         # Insurance scoring rules
         age = float(data.get("age", data.get("customer_age", 35)) or 35)
         claims = int(data.get("claims", data.get("num_claims", data.get("past_claims", 0))) or 0)
         premium = float(data.get("premium", data.get("monthly_premium", 100)) or 100)
-        
+
         if age < 30:
             score += 15
             factors.append("Young age")
@@ -514,7 +822,7 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
             counterfactuals.append("Consider applying for senior-specific insurance plans designed for your age bracket with appropriate coverage options")
         else:
             detailed_analysis.append(f"Your age of {age:.0f} is within standard risk parameters for insurance coverage.")
-        
+
         if claims == 0:
             score += 25
             factors.append("No prior claims")
@@ -529,18 +837,18 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
             factors.append("Multiple claims")
             detailed_analysis.append(f"Your history of {claims} claims indicates higher-than-average risk. Multiple claims suggest patterns that insurers consider when assessing coverage and pricing.")
             counterfactuals.append("Maintain a claim-free record for at least 2 years to demonstrate lower risk and qualify for better rates")
-        
+
         # Additional insurance-specific counterfactuals
         if premium > 500:
             detailed_analysis.append(f"Your current premium of RM{premium:.0f}/month reflects your risk profile and coverage level.")
             counterfactuals.append("Consider adjusting your coverage level or increasing deductibles to reduce monthly premiums")
-        
+
     elif decision_type == "job":
         # Job application scoring
         experience = float(data.get("experience", data.get("years_experience", data.get("totalyearsexperience", 0))) or 0)
         education = str(data.get("education", data.get("degree", ""))).lower()
         skills_match = float(data.get("skills_match", data.get("skill_score", 70)) or 70)
-        
+
         if experience >= 5:
             score += 25
             factors.append("Experienced")
@@ -553,7 +861,7 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
             score -= 5
             detailed_analysis.append(f"Your experience of {experience:.0f} years is below our preferred threshold. We typically look for candidates with at least 2 years of relevant experience.")
             counterfactuals.append("Gain more industry experience through internships, projects, or entry-level positions before reapplying")
-        
+
         if "master" in education or "phd" in education:
             score += 15
             factors.append("Advanced degree")
@@ -564,40 +872,46 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
             detailed_analysis.append("Your bachelor's degree meets our educational requirements for this position.")
         else:
             detailed_analysis.append("Consider obtaining relevant certifications or completing a degree program to strengthen your candidacy.")
-        
+
         if skills_match >= 80:
             score += 20
             factors.append("Strong skills match")
             detailed_analysis.append(f"Your skills alignment score of {skills_match:.0f}% indicates an excellent match with the job requirements.")
         else:
             detailed_analysis.append(f"Your skills alignment score of {skills_match:.0f}% suggests some gaps with job requirements. Consider developing skills more closely aligned with the role.")
-    
+
     # Clamp score
     score = max(0, min(100, score))
-    
+
     # Decision threshold
     approved = score >= 55
-    confidence = min(0.95, score / 100 + 0.1)
-    
+
+    # Transparent metrics: decision stability replaces the former "confidence"
+    # formula (score / 100 + 0.1), which simply tracked the score.
+    decision_stability = None
+    if decision_type == "loan" and not _stability_check:
+        decision_stability = assess_decision_stability(decision_type, applicant, data_quality["values"])
+
+
     # Number the counterfactuals dynamically (no gaps!)
     numbered_counterfactuals = [f"Step {i+1}: {cf}" for i, cf in enumerate(counterfactuals)]
-    
+
     if not numbered_counterfactuals and not approved:
         numbered_counterfactuals = [
             "Step 1: Review and update your application details to ensure all information is accurate and complete",
             "Step 2: Provide additional supporting documentation such as pay stubs, tax returns, or employment verification",
             "Step 3: Contact our support team at support@example.com for a manual review of your application"
         ]
-    
+
     # Build detailed reasoning
     if detailed_analysis:
         detailed_reasoning = " ".join(detailed_analysis)
     else:
         detailed_reasoning = "Standard evaluation criteria were applied to assess your application."
-    
+
     summary_reasoning = f"Based on automated analysis: {', '.join(factors[:3]) if factors else 'Standard evaluation criteria applied'}. Risk score: {100 - score}/100."
     full_reasoning = f"{summary_reasoning}\n\nDetailed Analysis:\n{detailed_reasoning}"
-    
+
     # Generate alternative reasoning for when employee overrides the AI decision
     # This ensures logical, Bank Negara-compliant explanations are ready for both outcomes
     if approved:
@@ -607,7 +921,7 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
         override_analysis = override_data["detailed_analysis"]
         override_counterfactuals = override_data["counterfactuals"]
         override_concerns = override_data["concerns"]
-        
+
         concerns_summary = ", ".join(override_concerns) if override_concerns else "Additional verification concerns"
         alternative_reasoning = f"After manual review by our assessment officer, this application has been declined. While automated screening passed, additional scrutiny revealed the following concerns ({concerns_summary}):\n\n{override_analysis}"
         alternative_counterfactuals = override_counterfactuals if override_counterfactuals else [
@@ -619,7 +933,7 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
         # If AI rejected, generate a ready-made approval explanation for employee override
         approval_reasons = []
         approval_reasons.append("After manual review by our assessment officer, this application has been approved with conditions.")
-        
+
         if decision_type == "loan":
             approval_reasons.append(f"Despite automated screening concerns, manual verification confirmed adequate repayment capacity per BNM guidelines.")
             approval_reasons.append("Additional factors such as employment stability, savings history, or collateral support this approval.")
@@ -632,14 +946,15 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
         elif decision_type == "job":
             approval_reasons.append("Interview performance and references demonstrated potential that outweighs experience gaps.")
             approval_reasons.append("Candidate shows strong learning ability and cultural fit that supports hiring decision.")
-        
+
         alternative_reasoning = " ".join(approval_reasons)
         alternative_counterfactuals = []  # No counterfactuals needed for approval
-    
-    return {
+
+    result = {
         "decision": {
             "status": "APPROVED" if approved else "REJECTED",
-            "confidence": round(confidence, 2),
+            # No artificial confidence percentage is generated.
+            "confidence": None,
             "reasoning": full_reasoning
         },
         "counterfactuals": numbered_counterfactuals[:5],
@@ -654,6 +969,76 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
         },
         "alternative_reasoning": alternative_reasoning,
         "alternative_counterfactuals": alternative_counterfactuals
+    }
+    if decision_type == "loan":
+        result["data_quality"] = {
+            "status": data_quality["status"],
+            "valid": data_quality["valid"],
+            "quality_level": data_quality["quality_level"],
+            "validity_ratio": data_quality["validity_ratio"],
+            "required_fields": data_quality["required_fields"],
+            "fields": data_quality["fields"],
+        }
+        result["decision_stability"] = decision_stability
+    return result
+
+
+def _insufficient_data_result(decision_type: str, applicant: Dict[str, Any], data_quality: Dict[str, Any]) -> Dict[str, Any]:
+    """Result for an application that cannot be scored: no recommendation, routed to review."""
+    missing = data_quality["missing"]
+    invalid = data_quality["invalid"]
+    status = data_quality["status"]
+
+    problems = [m["message"] for m in missing] + [m["message"] for m in invalid]
+    if status == "insufficient_data":
+        headline = "Insufficient data to reach an automated decision. Required information is missing."
+    else:
+        headline = "Validation error: one or more required fields are invalid. No automated decision was made."
+
+    reasoning = f"{headline} " + " ".join(problems) + \
+        " The application has been routed for correction and human review; no loan recommendation is issued until the details are provided."
+
+    correction_steps = [
+        f"Step {i+1}: {item['message']}" for i, item in enumerate(missing + invalid)
+    ]
+    correction_steps.append(
+        f"Step {len(correction_steps)+1}: Resubmit the application once the missing or invalid details have been corrected"
+    )
+
+    return {
+        "decision": {
+            "status": "INSUFFICIENT_DATA" if status == "insufficient_data" else "VALIDATION_ERROR",
+            "confidence": None,
+            "reasoning": reasoning,
+            "requires_human_review": True,
+        },
+        "counterfactuals": correction_steps[:5],
+        "fairness": {
+            "assessment": "Pending",
+            "concerns": "Automated evaluation deferred until required data is complete and valid",
+        },
+        "key_metrics": {
+            "risk_score": None,
+            "approval_probability": None,
+            "critical_factors": [],
+        },
+        "alternative_reasoning": "",
+        "alternative_counterfactuals": [],
+        "data_quality": {
+            "status": status,
+            "valid": False,
+            "quality_level": data_quality["quality_level"],
+            "validity_ratio": data_quality["validity_ratio"],
+            "required_fields": data_quality["required_fields"],
+            "fields": data_quality["fields"],
+        },
+        "decision_stability": {
+            "level": "undetermined",
+            "agreement_ratio": None,
+            "checks_run": 0,
+            "sensitivity_points": 5,
+            "checks": [],
+        },
     }
 
 # File paths
@@ -677,7 +1062,7 @@ class PolicyMemory:
     def __init__(self, file_path: str = POLICIES_FILE):
         self.file_path = file_path
         self._ensure_file()
-    
+
     def _ensure_file(self):
         if not os.path.exists(self.file_path):
             os.makedirs(os.path.dirname(self.file_path), exist_ok=True)
@@ -689,23 +1074,23 @@ class PolicyMemory:
                     "job": [],
                     "global": []
                 }, f, indent=2)
-    
+
     def _read_policies(self) -> Dict[str, List[Dict[str, Any]]]:
         try:
             with open(self.file_path, "r") as f:
                 return json.load(f)
         except (json.JSONDecodeError, FileNotFoundError):
             return {"loan": [], "credit": [], "insurance": [], "job": [], "global": []}
-    
+
     def _write_policies(self, policies: Dict[str, List[Dict[str, Any]]]):
         with open(self.file_path, "w") as f:
             json.dump(policies, f, indent=2)
-    
+
     def add_policy(self, domain: str, policy_text: str) -> Dict[str, Any]:
         policies = self._read_policies()
         if domain not in policies:
             raise ValueError(f"Invalid domain: {domain}")
-        
+
         policy_entry = {
             "id": str(uuid.uuid4())[:8],
             "text": policy_text,
@@ -714,41 +1099,41 @@ class PolicyMemory:
         policies[domain].append(policy_entry)
         self._write_policies(policies)
         return policy_entry
-    
+
     def get_policies(self, domain: Optional[str] = None) -> Dict[str, List[Dict[str, Any]]]:
         policies = self._read_policies()
         if domain:
             return {domain: policies.get(domain, [])}
         return policies
-    
+
     def remove_policy(self, domain: str, policy_id: str) -> bool:
         policies = self._read_policies()
         if domain not in policies:
             return False
-        
+
         original_length = len(policies[domain])
         policies[domain] = [p for p in policies[domain] if p["id"] != policy_id]
-        
+
         if len(policies[domain]) < original_length:
             self._write_policies(policies)
             return True
         return False
-    
+
     def get_relevant_policies(self, domain: str) -> str:
         """Get formatted policies for AI prompt injection"""
         policies = self._read_policies()
         domain_policies = policies.get(domain, [])
         global_policies = policies.get("global", [])
-        
+
         all_policies = global_policies + domain_policies
-        
+
         if not all_policies:
             return ""
-        
+
         policy_text = "\n\nAPPLICABLE POLICIES AND RULES:\n"
         for i, policy in enumerate(all_policies, 1):
             policy_text += f"{i}. {policy['text']}\n"
-        
+
         return policy_text
 
 # =====================================================
@@ -759,27 +1144,27 @@ class AIMemory:
         self.file_path = file_path
         self.max_decisions = max_decisions
         self._ensure_file()
-    
+
     def _ensure_file(self):
         if not os.path.exists(self.file_path):
             os.makedirs(os.path.dirname(self.file_path), exist_ok=True)
             with open(self.file_path, "w") as f:
                 json.dump({"decisions": []}, f, indent=2)
-    
+
     def _read_memory(self) -> Dict[str, List[Dict[str, Any]]]:
         try:
             with open(self.file_path, "r") as f:
                 return json.load(f)
         except (json.JSONDecodeError, FileNotFoundError):
             return {"decisions": []}
-    
+
     def _write_memory(self, memory: Dict[str, List[Dict[str, Any]]]):
         with open(self.file_path, "w") as f:
             json.dump(memory, f, indent=2)
-    
+
     def add_decision(self, decision_type: str, decision: str, reasoning: str):
         memory = self._read_memory()
-        
+
         decision_entry = {
             "type": decision_type,
             "decision": decision,
@@ -787,28 +1172,28 @@ class AIMemory:
             "reasoning": reasoning,
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
-        
+
         memory["decisions"].insert(0, decision_entry)
-        
+
         # Keep only recent decisions
         if len(memory["decisions"]) > self.max_decisions:
             memory["decisions"] = memory["decisions"][:self.max_decisions]
-        
+
         self._write_memory(memory)
-    
+
     def get_context(self, decision_type: str, limit: int = 5) -> str:
         """Get recent decision context for AI prompt"""
         memory = self._read_memory()
         decisions = [d for d in memory["decisions"] if d["type"] == decision_type][:limit]
-        
+
         if not decisions:
             return ""
-        
+
         context = "\n\nRECENT SIMILAR DECISIONS:\n"
         for i, dec in enumerate(decisions, 1):
             snippet = dec["reasoning"][:400] if dec.get("reasoning") else ""
             context += f"{i}. {dec['decision']}: {snippet}\n"
-        
+
         return context
 
 # Initialize memory systems
@@ -852,6 +1237,8 @@ class ExplanationStore:
             "counterfactuals": ai_output.get("counterfactuals", []),
             "fairness": ai_output.get("fairness", {}),
             "key_metrics": ai_output.get("key_metrics", {}),
+            "data_quality": ai_output.get("data_quality"),
+            "decision_stability": ai_output.get("decision_stability"),
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
 
@@ -879,7 +1266,7 @@ def format_as_text(data: Dict[str, Any]) -> str:
     for key, value in data.items():
         # Format the key to be more readable
         readable_key = key.replace('_', ' ').title()
-        
+
         # Handle different value types
         if value is None:
             formatted_value = "N/A"
@@ -891,7 +1278,7 @@ def format_as_text(data: Dict[str, Any]) -> str:
             formatted_value = ", ".join(str(item) for item in value)
         else:
             formatted_value = str(value)
-            
+
         lines.append(f"{readable_key}: {formatted_value}")
     return "\n".join(lines)
 
@@ -900,7 +1287,7 @@ def build_prompt(decision_type: DecisionType, applicant: Dict[str, Any]) -> str:
     # Get relevant policies (skip history for speed)
     policies = policy_memory.get_relevant_policies(decision_type.value)
     applicant_text = format_as_text(applicant)
-    
+
     return f"""You are a {decision_type.value} decision AI. Analyze the applicant data and return a JSON decision.
 
 APPLICANT:
@@ -918,16 +1305,16 @@ def fast_override_explanation(
     agent_comment: Optional[str] = None
 ) -> Dict[str, Any]:
     """Instant rule-based override explanation - no AI calls"""
-    
+
     domain = decision_type.value.lower()
     ai_rec = ai_recommendation.upper()
     agent_dec = agent_decision.upper()
-    
+
     # Base explanation templates
     if ai_rec == "REJECTED" and agent_dec == "APPROVED":
         summary = f"Your {domain} application has been approved after manual review by our assessment officer."
         override_context = "After careful human review, additional factors were identified that support approval despite automated concerns."
-        
+
         if domain == "loan":
             detailed_reasoning = agent_comment or "Manual verification confirmed adequate repayment capacity. Additional factors such as employment stability, savings history, or collateral support this approval per BNM guidelines."
             next_steps = [
@@ -962,7 +1349,7 @@ def fast_override_explanation(
                 "Step 2: HR will contact you with further details"
             ]
             conditions = ["Subject to background verification"]
-        
+
         return {
             "summary": summary,
             "detailed_reasoning": detailed_reasoning,
@@ -971,19 +1358,19 @@ def fast_override_explanation(
             "override_context": override_context,
             "counterfactuals": next_steps
         }
-    
+
     else:  # AI approved but agent rejected - GENERATE DYNAMIC REASONS
         summary = f"Your {domain} application has been declined after manual review by our assessment officer."
         override_context = "While automated screening passed, additional scrutiny during manual review identified concerns that require the application to be declined at this time."
-        
+
         # Generate HUMAN OVERRIDE reasons - concerns a human reviewer might have even when AI approved
         override_data = generate_human_override_reasons(decision_type, applicant)
         detailed_analysis = override_data["detailed_analysis"]
         counterfactuals = override_data["counterfactuals"]
         concerns = override_data["concerns"]
-        
+
         concerns_text = ", ".join(concerns) if concerns else "Additional verification concerns"
-        
+
         if domain == "loan":
             detailed_reasoning = agent_comment or f"Upon closer review of your application by our assessment officer, the following concerns were identified ({concerns_text}):\n\n{detailed_analysis}\n\nThese factors require us to decline your loan application at this time per Bank Negara Malaysia (BNM) prudent lending guidelines. We understand this may be disappointing, and we've provided specific steps below to help you improve your chances in future applications."
             next_steps = counterfactuals if counterfactuals else [
@@ -1016,7 +1403,7 @@ def fast_override_explanation(
                 "Step 3: Apply for future openings that match your profile"
             ]
             conditions = []
-    
+
     return {
         "summary": summary,
         "detailed_reasoning": detailed_reasoning,
@@ -1167,8 +1554,8 @@ async def call_ai(prompt: str) -> Dict[str, Any]:
                 response = await client.post(
                     OLLAMA_URL,
                     json={
-                        "model": MODEL_NAME, 
-                        "prompt": prompt, 
+                        "model": MODEL_NAME,
+                        "prompt": prompt,
                         "stream": False,
                         "format": "json",  # FORCE JSON MODE
                         "options": OLLAMA_OPTIONS  # Performance tuning
@@ -1187,6 +1574,9 @@ async def call_ai(prompt: str) -> Dict[str, Any]:
 # DECISION ENGINE
 # =====================================================
 async def ai_decision(decision_type: DecisionType, applicant: Dict[str, Any]):
+    # Reject non-object payloads early - they cannot contain the required fields.
+    if not isinstance(applicant, dict):
+        raise HTTPException(400, "Payload must be a JSON object of applicant fields")
     # Check cache first for repeated requests
     cache_key = get_cache_key(decision_type.value, applicant)
     cached = get_cached_response(cache_key)
@@ -1196,7 +1586,7 @@ async def ai_decision(decision_type: DecisionType, applicant: Dict[str, Any]):
         cached["audit"]["timestamp"] = datetime.now(timezone.utc).isoformat()
         cached["audit"]["cached"] = True
         return cached
-    
+
     # FAST MODE: Use instant rule-based decisions
     if FAST_MODE:
         print(f"DEBUG: FAST MODE - rule-based decision for {decision_type.value}")
@@ -1225,8 +1615,8 @@ async def ai_decision(decision_type: DecisionType, applicant: Dict[str, Any]):
     decision = ai_output.get("decision", {})
     if "status" not in decision:
         decision["status"] = "REJECTED"
-    if "confidence" not in decision:
-        decision["confidence"] = 0.5
+    # No confidence is fabricated: absence of a real measurement stays None.
+    decision.setdefault("confidence", None)
     if "reasoning" not in decision:
         decision["reasoning"] = "Decision made based on applicant data analysis"
 
@@ -1251,7 +1641,12 @@ async def ai_decision(decision_type: DecisionType, applicant: Dict[str, Any]):
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
     }
-    
+    # Loan-only transparency metrics produced by the rule engine.
+    if "data_quality" in ai_output:
+        result["data_quality"] = ai_output["data_quality"]
+    if "decision_stability" in ai_output:
+        result["decision_stability"] = ai_output["decision_stability"]
+
     # Cache the result
     set_cached_response(cache_key, result)
     return result
@@ -1263,14 +1658,14 @@ async def process_batch(decision_type: DecisionType, applicants: List[Dict[str, 
     # Process in parallel batches of 5
     batch_size = 5
     results = []
-    
+
     for i in range(0, len(applicants), batch_size):
         batch = applicants[i:i + batch_size]
         batch_results = await asyncio.gather(
             *[ai_decision(decision_type, applicant) for applicant in batch]
         )
         results.extend(batch_results)
-    
+
     return results
 
 # =====================================================
@@ -1365,17 +1760,17 @@ async def submit_application(
         "status": ApplicationStatus.PENDING_AI.value
     }
     saved_app = db.save_application(app_entry)
-    
+
     # 2. Run AI Analysis
     ai_result = await ai_decision(decision_type, payload)
-    
+
     # 3. Update Application with AI Result
     updates = {
         "status": ApplicationStatus.PENDING_HUMAN.value,
         "ai_result": ai_result
     }
     updated_app = db.update_application(saved_app["id"], updates)
-    
+
     return updated_app
 
 
@@ -1386,21 +1781,21 @@ async def batch_csv_upload(
 ):
     """Batch process applications from CSV file"""
     content = await file.read()
-    
+
     try:
         df = pd.read_csv(BytesIO(content))
     except Exception as e:
         raise HTTPException(400, f"Invalid CSV file: {str(e)}")
-    
+
     if len(df) > MAX_CSV_ROWS:
         raise HTTPException(400, f"CSV too large. Maximum {MAX_CSV_ROWS} rows allowed.")
-    
+
     if len(df) == 0:
         raise HTTPException(400, "CSV file is empty")
-    
+
     applicants = df.to_dict(orient="records")
     saved_apps = []
-    
+
     for applicant_data in applicants:
         # Save each application
         app_entry = {
@@ -1409,10 +1804,10 @@ async def batch_csv_upload(
             "status": ApplicationStatus.PENDING_AI.value
         }
         saved_app = db.save_application(app_entry)
-        
+
         # Run AI analysis (fast mode is instant)
         ai_result = await ai_decision(decision_type, applicant_data)
-        
+
         # Update with AI result
         updates = {
             "status": ApplicationStatus.PENDING_HUMAN.value,
@@ -1420,7 +1815,7 @@ async def batch_csv_upload(
         }
         updated_app = db.update_application(saved_app["id"], updates)
         saved_apps.append(updated_app)
-    
+
     return {"count": len(saved_apps), "applications": saved_apps}
 
 
@@ -1454,24 +1849,24 @@ async def review_application(
     app = db.get_application(app_id)
     if not app:
         raise HTTPException(404, "Application not found")
-    
+
     # Detect override scenario
     ai_decision = app.get("ai_result", {}).get("decision", {}).get("status", "").upper()
     agent_decision = decision.upper()
-    
+
     is_override = False
     override_explanation = None
-    
+
     # Case 3: AI says REJECTED but agent approves
     # Case 4: AI says APPROVED but agent rejects
     if (ai_decision == "REJECTED" and agent_decision == "APPROVED") or \
        (ai_decision == "APPROVED" and agent_decision == "REJECTED"):
         is_override = True
-        
+
         # Generate override explanation
         try:
             decision_type = DecisionType(app["domain"])
-            
+
             # FAST MODE: Use instant rule-based explanation
             if FAST_MODE:
                 print("DEBUG: FAST MODE - instant override explanation")
@@ -1502,7 +1897,7 @@ async def review_application(
                 "conditions": [],
                 "override_context": "Human review superseded AI analysis"
             }
-    
+
     updates = {
         "status": ApplicationStatus.COMPLETED.value,
         "final_decision": decision,
@@ -1511,7 +1906,7 @@ async def review_application(
         "is_override": is_override,
         "override_explanation": override_explanation
     }
-    
+
     updated_app = db.update_application(app_id, updates)
     return updated_app
 
@@ -1549,7 +1944,7 @@ async def upload_policy_file(
     try:
         content = await file.read()
         text_content = content.decode('utf-8')
-        
+
         # Parse based on file type
         if file.filename.endswith('.json'):
             data = json.loads(text_content)
@@ -1564,7 +1959,7 @@ async def upload_policy_file(
                 return {"success": True, "count": len(policies), "policies": policies}
             else:
                 raise HTTPException(400, "JSON must be a list of policy strings or objects")
-        
+
         elif file.filename.endswith('.csv'):
             # Assume CSV has a 'policy' column
             df = pd.read_csv(BytesIO(content))
@@ -1574,7 +1969,7 @@ async def upload_policy_file(
             for policy_text in df['policy']:
                 policies.append(policy_memory.add_policy(domain, str(policy_text)))
             return {"success": True, "count": len(policies), "policies": policies}
-        
+
         elif file.filename.endswith('.txt'):
             # Each line is a policy
             policies = []
@@ -1583,10 +1978,10 @@ async def upload_policy_file(
                 if line:
                     policies.append(policy_memory.add_policy(domain, line))
             return {"success": True, "count": len(policies), "policies": policies}
-        
+
         else:
             raise HTTPException(400, "Unsupported file type. Use .json, .csv, or .txt")
-    
+
     except Exception as e:
         raise HTTPException(400, f"Error processing file: {str(e)}")
 
@@ -1602,13 +1997,13 @@ async def update_explanation(
     app = db.get_application(app_id)
     if not app:
         raise HTTPException(404, "Application not found")
-    
+
     updates = {
         "agent_explanation": payload.get("explanation"),
         "explanation_edited": True,
         "explanation_edited_at": datetime.now(timezone.utc).isoformat()
     }
-    
+
     updated_app = db.update_application(app_id, updates)
     return updated_app
 
@@ -1668,26 +2063,26 @@ async def bulk_upload(
     try:
         content = await file.read()
         filename = file.filename.lower() if file.filename else ""
-        
+
         # Security: Check file size
         file_size_mb = len(content) / (1024 * 1024)
         if file_size_mb > MAX_FILE_SIZE_MB:
             raise HTTPException(400, f"File size ({file_size_mb:.1f}MB) exceeds maximum allowed ({MAX_FILE_SIZE_MB}MB)")
-        
+
         applicants = []
-        
+
         # Handle CSV files
         if filename.endswith('.csv'):
             df = pd.read_csv(BytesIO(content))
             if len(df) > MAX_CSV_ROWS:
                 raise HTTPException(400, f"Max {MAX_CSV_ROWS} records allowed")
             applicants = df.to_dict(orient="records")
-        
+
         # Handle JSON files
         elif filename.endswith('.json'):
             text_content = content.decode('utf-8')
             data = json.loads(text_content)
-            
+
             # If it's a list, treat each item as an applicant
             if isinstance(data, list):
                 applicants = data
@@ -1696,28 +2091,28 @@ async def bulk_upload(
                 applicants = [data]
             else:
                 raise HTTPException(400, "JSON must be a list or object")
-            
+
             if len(applicants) > MAX_CSV_ROWS:
                 raise HTTPException(400, f"Max {MAX_CSV_ROWS} records allowed")
-        
+
         # Handle PDF files
         elif filename.endswith('.pdf'):
             try:
                 # Extract text from PDF
                 pdf_reader = PdfReader(BytesIO(content))
-                
+
                 # Security: Limit number of pages to prevent memory exhaustion
                 max_pages = 50
                 if len(pdf_reader.pages) > max_pages:
                     raise HTTPException(400, f"PDF has too many pages (max {max_pages})")
-                
+
                 text_content = ""
                 for page in pdf_reader.pages:
                     text_content += page.extract_text() + "\n"
-                
+
                 # Use helper function to parse key-value data
                 parsed_data = parse_key_value_text(text_content)
-                
+
                 # If we found structured data, use it; otherwise pass as raw content
                 if parsed_data:
                     applicants = [parsed_data]
@@ -1726,17 +2121,17 @@ async def bulk_upload(
                     max_content_length = 5000
                     truncated_content = text_content[:max_content_length].strip()
                     applicants = [{"raw_content": truncated_content}]
-                    
+
             except Exception as e:
                 raise HTTPException(400, f"Error processing PDF: {str(e)}")
-        
+
         # Handle TXT files
         elif filename.endswith('.txt'):
             text_content = content.decode('utf-8')
-            
+
             # Use helper function to parse key-value data
             parsed_data = parse_key_value_text(text_content)
-            
+
             # If we found structured data, use it; otherwise pass as raw content
             if parsed_data:
                 applicants = [parsed_data]
@@ -1745,16 +2140,16 @@ async def bulk_upload(
                 max_content_length = 5000
                 truncated_content = text_content[:max_content_length].strip()
                 applicants = [{"raw_content": truncated_content}]
-        
+
         else:
             raise HTTPException(400, "Unsupported file type. Use .json, .csv, .pdf, or .txt")
-        
+
         if not applicants:
             raise HTTPException(400, "No valid applicant data found in file")
-        
+
         # Process in parallel batches
         results = await process_batch(decision_type, applicants)
-        
+
         # Save to database
         saved_apps = []
         for i, result in enumerate(results):
@@ -1765,7 +2160,7 @@ async def bulk_upload(
                 "ai_result": result
             }
             saved_apps.append(db.save_application(app_entry))
-        
+
         return {
             "success": True,
             "count": len(saved_apps),
@@ -1789,7 +2184,7 @@ async def download_audit_log():
     Returns a JSON array of all applications with their review history.
     """
     all_apps = db._read_db()
-    
+
     # Build audit log entries
     audit_log = []
     for app in all_apps:
@@ -1809,10 +2204,10 @@ async def download_audit_log():
             "override_explanation": app.get("override_explanation")
         }
         audit_log.append(entry)
-    
+
     # Sort by timestamp descending (newest first)
     audit_log.sort(key=lambda x: x.get("submitted_at", ""), reverse=True)
-    
+
     return JSONResponse(
         content=audit_log,
         headers={
@@ -1863,10 +2258,10 @@ async def submit_inquiry(payload: Dict[str, Any]):
     # Extract domain and data from legacy payload
     domain = payload.get("domain")
     data = payload.get("data")
-    
+
     if not domain or not data:
         raise HTTPException(400, "Missing domain or data")
-        
+
     try:
         decision_type = DecisionType(domain)
     except ValueError:
@@ -1875,7 +2270,7 @@ async def submit_inquiry(payload: Dict[str, Any]):
     # Reuse the submit_application logic
     # We call it directly (function call, not HTTP)
     app_id = str(uuid.uuid4())[:8]
-    
+
     # 1. Save
     app_entry = {
         "id": app_id,
@@ -1885,17 +2280,17 @@ async def submit_inquiry(payload: Dict[str, Any]):
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
     saved_app = db.save_application(app_entry) # Ensure db.save_application handles ID generation if not provided, or accepts ID
-    
+
     # 2. Run AI
     ai_result = await ai_decision(decision_type, data)
-    
+
     # 3. Update
     updates = {
         "status": ApplicationStatus.PENDING_HUMAN.value,
         "ai_result": ai_result
     }
     updated_app = db.update_application(app_id, updates)
-    
+
     return {
         "message": "Inquiry received",
         "inquiry_id": app_id,

@@ -7,7 +7,8 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { getApplications, reviewApplication, Application } from '../../lib/api';
-import { getRiskScore, stripRiskClaim, riskTone as riskToneFor } from '../lib/risk';
+import { getRiskScore, stripRiskClaim, riskTone as riskToneFor, getDecisionStability, getDataQuality } from '../lib/risk';
+import { describeStability, describeDataQuality } from '../lib/decisionMetrics';
 
 const DOMAINS = ['loan', 'credit', 'insurance', 'job'];
 
@@ -309,6 +310,43 @@ export default function EmployeeDashboard() {
                                                                 );
                                                             })()}
                                                         </div>
+                                                </div>
+
+                                                {/* Decision Stability + Data Quality (rule-based, not predictions) */}
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                                    {(() => {
+                                                        const stability = getDecisionStability(selectedApp.ai_result);
+                                                        const s = describeStability(stability);
+                                                        return (
+                                                            <div className="bg-slate-900/40 rounded-xl border border-slate-800 p-5">
+                                                                <div className="flex items-center justify-between mb-2">
+                                                                    <div className="text-slate-500 text-xs font-bold uppercase">Decision Stability</div>
+                                                                    <span className="text-slate-400 text-xs font-bold tabular-nums">
+                                                                        {stability === null ? 'N/A' : `${Math.round(stability)}%`}
+                                                                    </span>
+                                                                </div>
+                                                                <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden mb-2">
+                                                                    <div className={`h-full rounded-full ${s.dot}`} style={{ width: `${stability === null ? 0 : Math.max(0, Math.min(100, stability))}%` }} />
+                                                                </div>
+                                                                <div className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${s.color}`}>
+                                                                    <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} /> {s.label}
+                                                                </div>
+                                                                <p className="text-[11px] text-slate-500 mt-1 leading-snug">{s.explanation}</p>
+                                                            </div>
+                                                        );
+                                                    })()}
+                                                    {(() => {
+                                                        const dq = describeDataQuality(getDataQuality(selectedApp.ai_result));
+                                                        return (
+                                                            <div className="bg-slate-900/40 rounded-xl border border-slate-800 p-5">
+                                                                <div className="flex items-center justify-between mb-2">
+                                                                    <div className="text-slate-500 text-xs font-bold uppercase">Data Quality</div>
+                                                                    <span className={`text-xs font-bold uppercase ${dq.color}`}>{dq.label}</span>
+                                                                </div>
+                                                                {dq.explanation && <p className="text-[11px] text-slate-500 leading-snug">{dq.explanation}</p>}
+                                                            </div>
+                                                        );
+                                                    })()}
                                                 </div>
 
                                                 {/* Counterfactuals */}

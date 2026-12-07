@@ -132,6 +132,12 @@ export const api = {
 		}
 	},
 
+	// Fetch the raw application record (with `ai_result`), used to show the
+	// automated assessment metrics before an auditor decides.
+	getRawApplication: async (id: string): Promise<Application | null> => {
+		return getApplication(id);
+	},
+
 	// 3. Get All Applications (Employee)
 	getApplications: async (): Promise<Record<string, CaseData[]>> => {
 		try {

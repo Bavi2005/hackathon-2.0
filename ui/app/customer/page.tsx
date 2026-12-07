@@ -5,6 +5,7 @@ import { ArrowLeft, CheckCircle2, Loader2, AlertCircle } from 'lucide-react';
 import Link from 'next/link';
 import { submitApplication } from '../../lib/api';
 import { stripRiskClaim, getRiskScore, riskTone as riskToneFor } from '../lib/risk';
+import AssessmentDetails from '../components/AssessmentDetails';
 
 type Domain = 'loan' | 'credit' | 'insurance' | 'job';
 
@@ -190,6 +191,17 @@ export default function CustomerPortal() {
                             </div>
                             <p className="text-neutral-400 italic">"{stripRiskClaim(success.ai_result?.decision?.reasoning) || "Processing..."}"</p>
                         </div>
+
+                        {/* Decision stability + data completeness (rule-based, not a prediction) */}
+                        {success.ai_result && (
+                            <div className="mt-4 text-left">
+                                <AssessmentDetails
+                                    aiResult={success.ai_result}
+                                    isPending={!['approved', 'rejected'].includes(String(success.status))}
+                                    observedDecision={success.ai_result?.decision?.status}
+                                />
+                            </div>
+                        )}
 
                         <button
                             onClick={() => { setSuccess(null); setFormData({}); }}

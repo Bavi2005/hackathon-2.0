@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowLeft, CheckCircle, XCircle, Clock, Search, Filter, Download, Trash2 } from 'lucide-react';
 import Link from 'next/link';
+import { describeStability, describeDataQuality } from '../lib/decisionMetrics';
 
 interface AuditEntry {
     application_id: string;
@@ -13,7 +14,9 @@ interface AuditEntry {
     ai_confidence: number | null;
     ai_reasoning: string;
     data_quality?: { status: string; valid: boolean; quality_level: string; validity_ratio: number } | null;
-    decision_stability?: { level: string; agreement_ratio: number | null; checks_run: number } | null;
+    /** 0..100 separation from the approval threshold (not a probability). */
+    decision_stability?: number | null;
+    decision_stability_explanation?: string | null;
     final_status: string;
     final_decision: string;
     reviewed_at: string | null;
@@ -298,20 +301,26 @@ export default function AuditTrailPage() {
                                                 </span>
                                             </td>
                                             <td className="px-6 py-4">
-                                                {entry.data_quality ? (
-                                                    <div className="flex flex-col gap-1 text-xs">
-                                                        <span className="text-slate-300">
-                                                            Data: <span className="font-semibold uppercase">{entry.data_quality.quality_level}</span>
-                                                        </span>
-                                                        <span className="text-slate-400">
-                                                            Stability: <span className="font-semibold uppercase">
-                                                                {entry.decision_stability?.level?.replace('_', ' ') || '-'}
+                                                {(() => {
+                                                    const dq = describeDataQuality(entry.data_quality);
+                                                    const ds = describeStability(entry.decision_stability);
+                                                    return (
+                                                        <div className="flex flex-col gap-1 text-xs">
+                                                            <span className="flex items-center gap-1.5 text-slate-300">
+                                                                <span className={`w-1.5 h-1.5 rounded-full ${dq.dot}`} />
+                                                                Data: <span className="font-semibold uppercase">{dq.label}</span>
                                                             </span>
-                                                        </span>
-                                                    </div>
-                                                ) : (
-                                                    <span className="text-slate-500">-</span>
-                                                )}
+                                                            <span className="flex items-center gap-1.5 text-slate-400">
+                                                                <span className={`w-1.5 h-1.5 rounded-full ${ds.dot}`} />
+                                                                Stability:{' '}
+                                                                <span className={`font-semibold uppercase ${ds.color}`}>
+                                                                    {typeof entry.decision_stability === 'number' ? `${Math.round(entry.decision_stability)}%` : 'N/A'}
+                                                                </span>
+                                                                <span className="text-slate-500">· {ds.label}</span>
+                                                            </span>
+                                                        </div>
+                                                    );
+                                                })()}
                                             </td>
                                             <td className="px-6 py-4">
                                                 <span className="text-xs text-slate-400">{formatDate(entry.submitted_at)}</span>

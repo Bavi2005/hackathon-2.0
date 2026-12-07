@@ -280,84 +280,57 @@ def assess_loan_data_quality(applicant: Dict[str, Any]) -> Dict[str, Any]:
 # =====================================================
 # DECISION STABILITY
 # =====================================================
-# Instead of a fake confidence, we perturb the supplied inputs within a small,
-# documented tolerance and re-run the SAME rule engine. The share of reruns
-# that land on the same recommendation is a reproducible stability measure.
-# If the decision flips under a single-digit percentage change, the outcome is
-# not stable and deserves human scrutiny (borderline case).
+# Measures how far the final decision score sits from the approval boundary:
+#
+#   decision_stability = min(|decision_score - approval_threshold| / margin, 1.0) * 100
+#
+# A decision exactly on the boundary scores 0%; one that is `margin` points or
+# more away from it scores 100%. This is a margin/separation measure - it says
+# NOTHING about how likely the decision is to be correct.
 
-STABILITY_JITTER_RATIO = {"monthly_income": 0.05, "credit_score": 0.02, "loan_amount": 0.05}
-STABILITY_JITTER_CREDIT_POINTS = 10.0
-STABILITY_MIN_RELATIVE_SHIFT = 0.02  # avoid a no-op perturbation (e.g. score = 0)
-STABILITY_CHECK_COUNT = 4
-
-
-def _jittered_variants(values: Dict[str, float]) -> List[Dict[str, float]]:
-    variants: List[Dict[str, float]] = []
-    for field in ("monthly_income", "loan_amount"):
-        value = values.get(field)
-        if value is None:
-            continue
-        step = max(abs(value) * STABILITY_JITTER_RATIO[field], 1.0)
-        variants.append({**values, field: max(0.0, value - step)})
-        variants.append({**values, field: value + step})
-    credit = values.get("credit_score")
-    if credit is not None:
-        step = max(abs(credit) * STABILITY_JITTER_RATIO["credit_score"], STABILITY_JITTER_CREDIT_POINTS)
-        # Keep the perturbation meaningful even for edge scores (0 or the max).
-        if credit - step < 0:
-            variants.append({**values, "credit_score": min(1000.0, credit + step)})
-        elif credit + step > 1000:
-            variants.append({**values, "credit_score": max(0.0, credit - step)})
-        else:
-            variants.append({**values, "credit_score": credit - step})
-            variants.append({**values, "credit_score": credit + step})
-    return variants[:STABILITY_CHECK_COUNT]
+APPROVAL_THRESHOLD = 55          # score >= 55 -> approved
+STABILITY_FULL_MARGIN = 20       # points of separation needed for 100%
 
 
-def assess_decision_stability(decision_type: str, applicant: Dict[str, Any], values: Dict[str, float]) -> Dict[str, Any]:
-    """Re-run the rule engine on nearby inputs and measure agreement."""
-    labels = {f"existing_{k}": v for k, v in applicant.items()}
-    labels.update(values)
+def calculate_decision_stability(
+    decision_score: float,
+    approval_threshold: float = APPROVAL_THRESHOLD,
+    full_margin: float = STABILITY_FULL_MARGIN,
+) -> float:
+    """Return the decision stability percentage (0-100) for a final clamped score.
 
-    baseline = fast_decision(decision_type, labels, _stability_check=True)
-    baseline_status = baseline["decision"]["status"]
-    baseline_score = baseline["key_metrics"]["risk_score"]
+    Args:
+        decision_score: the final, clamped approval score (0-100).
+        approval_threshold: score at which an application becomes approved.
+        full_margin: point separation that yields the full 100%.
+    """
+    if not math.isfinite(decision_score) or full_margin <= 0:
+        raise ValueError("decision_score must be finite and full_margin must be positive")
+    separation = abs(decision_score - approval_threshold)
+    return round(min(separation / full_margin, 1.0) * 100, 2)
 
-    variants = _jittered_variants(values)
-    checks: List[Dict[str, Any]] = []
-    same = 0
-    for variant in variants:
-        result = fast_decision(decision_type, {**labels, **variant}, _stability_check=True)
-        status = result["decision"]["status"]
-        checks.append({
-            "changes": {k: round(v, 2) for k, v in variant.items()},
-            "status": status,
-            "risk_score": result["key_metrics"]["risk_score"],
-        })
-        if status == baseline_status:
-            same += 1
 
-    total = len(variants)
-    agreement = round(same / total, 2) if total else None
-    if total == 0:
-        level = "undetermined"
-    elif agreement >= 0.99:
-        level = "stable"
-    elif agreement >= 0.75:
-        level = "mostly_stable"
-    elif agreement >= 0.5:
-        level = "borderline"
+def describe_decision_stability(stability_pct: float, decision_score: float, threshold: float) -> str:
+    """Plain-language explanation of a stability percentage.
+
+    Wording deliberately avoids "confidence" and "probability": this says how
+    far the score is from the approval boundary, not how correct it is.
+    """
+    side = "above" if decision_score >= threshold else "below"
+    points = abs(decision_score - threshold)
+    if stability_pct == 0:
+        band = "The decision sits exactly on the approval boundary"
+    elif stability_pct < 50:
+        band = "The decision is relatively close to the approval boundary"
+    elif stability_pct < 75:
+        band = "The decision has moderate separation from the approval boundary"
     else:
-        level = "unstable"
-
-    return {
-        "level": level,
-        "agreement_ratio": agreement,
-        "checks_run": total,
-        "sensitivity_points": 5,  # approval decisions flip at score 55; show the true distance
-        "checks": checks,
-    }
+        band = "The decision has strong separation from the approval boundary"
+    return (
+        f"Decision stability {stability_pct:g}%: the score of {decision_score:g} is {points:g} points {side} "
+        f"the approval threshold of {threshold:g} (a {STABILITY_FULL_MARGIN:g}-point margin is the maximum). "
+        f"{band}. This measures separation from the threshold, not the probability that the decision is correct."
+    )
 
 
 # =====================================================
@@ -638,15 +611,13 @@ def generate_human_override_reasons(decision_type, applicant: Dict[str, Any]) ->
 def fast_decision(
     decision_type: str,
     applicant: Dict[str, Any],
-    _stability_check: bool = False,
 ) -> Dict[str, Any]:
     """Instant rule-based decision engine - no AI calls
 
     For the loan domain, validate the required inputs before scoring. If any
     required field is missing or invalid, no ordinary recommendation is made:
     the result carries `insufficient_data` / `validation_error` and is routed
-    for correction or human review. `_stability_check` suppresses the recursive
-    stability measurement used by assess_decision_stability().
+    for correction or human review.
     """
 
     # Extract common fields (case-insensitive)
@@ -884,13 +855,12 @@ def fast_decision(
     score = max(0, min(100, score))
 
     # Decision threshold
-    approved = score >= 55
+    approved = score >= APPROVAL_THRESHOLD
 
-    # Transparent metrics: decision stability replaces the former "confidence"
-    # formula (score / 100 + 0.1), which simply tracked the score.
-    decision_stability = None
-    if decision_type == "loan" and not _stability_check:
-        decision_stability = assess_decision_stability(decision_type, applicant, data_quality["values"])
+    # Transparent metric replacing the former "confidence" formula
+    # (score / 100 + 0.1), which merely tracked the score.
+    stability_pct = calculate_decision_stability(score, APPROVAL_THRESHOLD, STABILITY_FULL_MARGIN)
+    stability_explanation = describe_decision_stability(stability_pct, score, APPROVAL_THRESHOLD)
 
 
     # Number the counterfactuals dynamically (no gaps!)
@@ -955,6 +925,8 @@ def fast_decision(
             "status": "APPROVED" if approved else "REJECTED",
             # No artificial confidence percentage is generated.
             "confidence": None,
+            "score": score,
+            "approval_threshold": APPROVAL_THRESHOLD,
             "reasoning": full_reasoning
         },
         "counterfactuals": numbered_counterfactuals[:5],
@@ -964,8 +936,16 @@ def fast_decision(
         },
         "key_metrics": {
             "risk_score": 100 - score,
-            "approval_probability": round(score / 100, 2),
+            # DEPRECATED: this was never a probability, only score / 100. Retained
+            # as null so no consumer can present it as a calibrated likelihood.
+            "approval_probability": None,
+            "decision_stability": stability_pct,
             "critical_factors": factors[:3]
+        },
+        "decision_stability_explanation": stability_explanation,
+        "reliability_metadata": {
+            "type": "rule_based_decision_stability",
+            "is_statistically_calibrated": False,
         },
         "alternative_reasoning": alternative_reasoning,
         "alternative_counterfactuals": alternative_counterfactuals
@@ -977,9 +957,10 @@ def fast_decision(
             "quality_level": data_quality["quality_level"],
             "validity_ratio": data_quality["validity_ratio"],
             "required_fields": data_quality["required_fields"],
+            "missing_fields": [m["field"] for m in data_quality["missing"]],
+            "invalid_fields": [m["field"] for m in data_quality["invalid"]],
             "fields": data_quality["fields"],
         }
-        result["decision_stability"] = decision_stability
     return result
 
 
@@ -1009,6 +990,8 @@ def _insufficient_data_result(decision_type: str, applicant: Dict[str, Any], dat
         "decision": {
             "status": "INSUFFICIENT_DATA" if status == "insufficient_data" else "VALIDATION_ERROR",
             "confidence": None,
+            "score": None,
+            "approval_threshold": APPROVAL_THRESHOLD,
             "reasoning": reasoning,
             "requires_human_review": True,
         },
@@ -1019,8 +1002,19 @@ def _insufficient_data_result(decision_type: str, applicant: Dict[str, Any], dat
         },
         "key_metrics": {
             "risk_score": None,
+            # DEPRECATED: never a probability; null because nothing was scored.
             "approval_probability": None,
+            # No score means no distance from the threshold to measure.
+            "decision_stability": None,
             "critical_factors": [],
+        },
+        "decision_stability_explanation": (
+            "Decision stability is not calculated because no decision score was produced: "
+            "required information is missing or invalid."
+        ),
+        "reliability_metadata": {
+            "type": "rule_based_decision_stability",
+            "is_statistically_calibrated": False,
         },
         "alternative_reasoning": "",
         "alternative_counterfactuals": [],
@@ -1030,14 +1024,9 @@ def _insufficient_data_result(decision_type: str, applicant: Dict[str, Any], dat
             "quality_level": data_quality["quality_level"],
             "validity_ratio": data_quality["validity_ratio"],
             "required_fields": data_quality["required_fields"],
+            "missing_fields": [m["field"] for m in missing],
+            "invalid_fields": [m["field"] for m in invalid],
             "fields": data_quality["fields"],
-        },
-        "decision_stability": {
-            "level": "undetermined",
-            "agreement_ratio": None,
-            "checks_run": 0,
-            "sensitivity_points": 5,
-            "checks": [],
         },
     }
 
@@ -1238,7 +1227,6 @@ class ExplanationStore:
             "fairness": ai_output.get("fairness", {}),
             "key_metrics": ai_output.get("key_metrics", {}),
             "data_quality": ai_output.get("data_quality"),
-            "decision_stability": ai_output.get("decision_stability"),
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
 
@@ -1644,8 +1632,10 @@ async def ai_decision(decision_type: DecisionType, applicant: Dict[str, Any]):
     # Loan-only transparency metrics produced by the rule engine.
     if "data_quality" in ai_output:
         result["data_quality"] = ai_output["data_quality"]
-    if "decision_stability" in ai_output:
-        result["decision_stability"] = ai_output["decision_stability"]
+    if "decision_stability_explanation" in ai_output:
+        result["decision_stability_explanation"] = ai_output["decision_stability_explanation"]
+    if "reliability_metadata" in ai_output:
+        result["reliability_metadata"] = ai_output["reliability_metadata"]
 
     # Cache the result
     set_cached_response(cache_key, result)

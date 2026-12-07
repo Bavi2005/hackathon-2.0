@@ -23,8 +23,14 @@ export type FormField = {
 export type AiResultType = {
 	decision: string | {
 		status: string;
-		confidence: number;
+		/** Deprecated: always null. The old score-derived "confidence" was removed. */
+		confidence: number | null;
+		/** Final clamped approval score 0..100. null when no score was produced. */
+		score?: number | null;
+		/** Score at which an application becomes approved. */
+		approval_threshold?: number;
 		reasoning: string;
+		requires_human_review?: boolean;
 	};
 	summary?: string;  // Explanation summary for customer display
 	alternative_reasoning?: string;
@@ -36,14 +42,21 @@ export type AiResultType = {
 	};
 	key_metrics?: {
 		risk_score: number | null;
+		/** DEPRECATED: never a probability (was score/100). Always null; do not present as a likelihood. */
 		approval_probability: number | null;
+		/** 0..100 separation from the approval threshold. NOT a probability of correctness. */
+		decision_stability?: number | null;
 		critical_factors: string[];
+	};
+	/** Plain-language explanation of the decision stability value. */
+	decision_stability_explanation?: string;
+	reliability_metadata?: {
+		type: string;
+		is_statistically_calibrated: boolean;
 	};
 	requires_human_review?: boolean;
 	/** Loan only: validation report for the required inputs. */
 	data_quality?: DataQualityType;
-	/** Loan only: how often the decision held under small input perturbations. */
-	decision_stability?: DecisionStabilityType;
 };
 
 export type DataQualityField = {
@@ -62,15 +75,9 @@ export type DataQualityType = {
 	quality_level: string;
 	validity_ratio: number;
 	required_fields: string[];
+	missing_fields: string[];
+	invalid_fields: string[];
 	fields: Record<string, DataQualityField>;
-};
-
-export type DecisionStabilityType = {
-	level: string;
-	agreement_ratio: number | null;
-	checks_run: number;
-	sensitivity_points: number;
-	checks: { changes: Record<string, number>; status: string; risk_score: number }[];
 };
 
 export type OverrideExplanation = {

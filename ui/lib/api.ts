@@ -21,7 +21,10 @@ export interface Application {
         counterfactuals: any[];
         key_metrics?: {
             risk_score: number;
-            approval_probability: number;
+            /** DEPRECATED: never a probability (was score/100). Always null from the backend. */
+            approval_probability: number | null;
+            /** 0..100 separation from the approval threshold. NOT a probability. */
+            decision_stability?: number | null;
             critical_factors: string[];
         };
     };

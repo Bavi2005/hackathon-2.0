@@ -4,6 +4,7 @@ import { CATEGORIES, FORM_FIELDS } from '../lib/constants';
 import { ApplicationType, AiResultType } from '../lib/types';
 import { parseAutofill } from '../lib/autofill';
 import AiResult from './AiResult';
+import AssessmentDetails from './AssessmentDetails';
 import { api } from '../lib/api';
 
 interface CustomerPortalProps {
@@ -23,6 +24,8 @@ export default function CustomerPortal({ onBack }: CustomerPortalProps) {
 	const [submittedId, setSubmittedId] = useState<string | null>(null);
 	const [pollStatus, setPollStatus] = useState<'idle' | 'waiting' | 'completed'>('idle');
 	const [aiResult, setAiResult] = useState<AiResultType | null>(null);
+	// Raw automated assessment of the submitted application (shown while pending).
+	const [submittedResult, setSubmittedResult] = useState<any | null>(null);
 
 	// First word of the customer's name, used for greetings
 	const firstName = (formData.full_name || '').trim().split(/\s+/)[0];
@@ -34,12 +37,19 @@ export default function CustomerPortal({ onBack }: CustomerPortalProps) {
 			interval = setInterval(async () => {
 				try {
 					const status = await api.getApplicationStatus(submittedId, applicationType);
+					// New applications enter the human-review queue (status
+					// pending_human), so transform() labels them "Pending" until an
+					// auditor decides. Show the result screen once that has happened.
 					if (status && status.model_output.label !== 'Pending') {
-						// Job Done!
+						// Carry the transparent metrics through so the result screen can
+						// explain the decision (stability + data completeness).
 						setAiResult({
 							decision: status.model_output.label,
 							summary: status.explanation.summary,
-							counterfactuals: status.ai_result?.counterfactuals
+							counterfactuals: status.ai_result?.counterfactuals,
+							key_metrics: status.ai_result?.key_metrics,
+							data_quality: status.ai_result?.data_quality,
+							reliability_metadata: status.ai_result?.reliability_metadata
 						});
 						setPollStatus('completed');
 					}
@@ -48,6 +58,17 @@ export default function CustomerPortal({ onBack }: CustomerPortalProps) {
 		}
 		return () => clearInterval(interval);
 	}, [pollStatus, submittedId, applicationType]);
+
+	// Fetch the persisted record once (used by the waiting screen to show the
+	// automated metrics while an auditor has not decided yet).
+	useEffect(() => {
+		let cancelled = false;
+		if (!submittedId) return;
+		api.getRawApplication(submittedId).then(app => {
+			if (!cancelled && app?.ai_result) setSubmittedResult(app.ai_result);
+		}).catch(() => { });
+		return () => { cancelled = true; };
+	}, [submittedId]);
 
 	// Reads a .txt file in the browser and merges recognised fields into formData
 	const handleAutofillFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -124,6 +145,18 @@ export default function CustomerPortal({ onBack }: CustomerPortalProps) {
 					<div className="bg-black/30 rounded-xl p-4 flex items-center justify-center gap-3 text-sm text-amber-400 font-bold uppercase tracking-widest">
 						<Clock size={16} /> Live Status: Pending Review
 					</div>
+
+					{/* Automated assessment metrics (rule-based, explained, never a prediction) */}
+					{submittedResult && (
+						<div className="mt-8 text-left">
+							<AssessmentDetails
+								aiResult={submittedResult}
+								isPending
+								observedDecision={submittedResult?.decision?.status}
+							/>
+						</div>
+					)}
+
 					<p className="text-xs text-amber-500/50 mt-6">Please do not close this window.</p>
 				</div>
 			</div>

@@ -132,6 +132,9 @@ async def list_applications(status: Optional[str] = None):
             found = [a for a in apps if a.get("status") in ["pending_human", "pending_ai"]]
         elif status == "history":
             found = [a for a in apps if a.get("status") not in ["pending_human", "pending_ai"]]
+        elif status == "completed":
+            # Alias for a final, human-reviewed outcome (approved / rejected).
+            found = [a for a in apps if a.get("status") in ["approved", "rejected"]]
         else:
             found = [a for a in apps if a.get("status") == status]
         return _json_safe(found)
@@ -359,10 +362,12 @@ async def download_audit_log():
             "submitted_at": app.get("timestamp"),
             "applicant_data": app.get("data", {}),
             "ai_decision": app.get("ai_result", {}).get("decision", {}).get("status"),
-            "ai_confidence": app.get("ai_result", {}).get("decision", {}).get("confidence"),
+            # Deprecated: no longer produced (was score/100, not a probability).
+            "ai_confidence": None,
             "ai_reasoning": app.get("ai_result", {}).get("decision", {}).get("reasoning"),
             "data_quality": app.get("ai_result", {}).get("data_quality"),
-            "decision_stability": app.get("ai_result", {}).get("decision_stability"),
+            "decision_stability": app.get("ai_result", {}).get("key_metrics", {}).get("decision_stability"),
+            "decision_stability_explanation": app.get("ai_result", {}).get("decision_stability_explanation"),
             "final_status": app.get("status"),
             "final_decision": app.get("final_decision"),
             "reviewed_at": app.get("reviewed_at"),

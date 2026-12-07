@@ -10,10 +10,13 @@ import {
 	stripRiskClaim,
 	riskTone as riskToneFor,
 	getDataQuality,
-	getDecisionStability,
+	getDecisionStability as getDecisionStabilityRaw,
+	isInsufficientData,
+	getReliabilityMetadata,
 	dataQualityTone,
 	stabilityTone,
 } from '../lib/risk';
+import { stabilityBarWidth, dataQualityBarWidth } from '../lib/decisionMetrics';
 import PolicyManager from './PolicyManager';
 import ExplanationEditor from './ExplanationEditor';
 
@@ -496,19 +499,24 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 	// Single source of truth for risk score (see lib/risk.ts). 0 = low risk, 100 = high risk.
 	const risk = getRiskScore(aiResult);
 	const riskScore: number | null = risk.value;
-	const approvalProb: number | null =
-		typeof aiResult?.key_metrics?.approval_probability === 'number'
-			? Math.round(aiResult.key_metrics.approval_probability * 100)
-			: null;
 	const criticalFactors: string[] = aiResult?.key_metrics?.critical_factors || [];
+	const aiDecisionObj = typeof aiDecision === 'object' && aiDecision ? aiDecision : null;
+	const decisionScore: number | null =
+		typeof aiDecisionObj?.score === 'number' ? aiDecisionObj.score : null;
+	const approvalThreshold: number | null =
+		typeof aiDecisionObj?.approval_threshold === 'number' ? aiDecisionObj.approval_threshold : null;
 	const suggestedTone = statusTone(aiStatus);
 	const riskTone = riskToneFor(riskScore);
 
 	// Transparent metrics for loan cases (replaces the former "Model Confidence")
 	const dataQuality = getDataQuality(aiResult);
-	const decisionStability = getDecisionStability(aiResult);
+	// Never show a stability figure when the engine withheld a score: there is no
+	// decision to measure separation from, so the value is genuinely unavailable.
+	const decisionStability = isInsufficientData(aiResult) ? null : getDecisionStabilityRaw(aiResult);
+
+	const reliability = getReliabilityMetadata(aiResult);
 	const dqTone = dataQualityTone(dataQuality?.quality_level);
-	const stabilityToneInfo = stabilityTone(decisionStability?.level);
+	const stabilityToneInfo = stabilityTone(decisionStability);
 	const dataIssues = dataQuality
 		? Object.values(dataQuality.fields || {}).filter(f => !f.valid)
 		: [];
@@ -748,52 +756,71 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 								</div>
 							</div>
 
-							{/* ===== KPI ROW: DATA QUALITY, DECISION STABILITY, RISK ===== */}
+							{/* ===== KPI ROW: DECISION STABILITY, DATA QUALITY, RISK ===== */}
 							<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+								{/* Decision stability card */}
+								<div className={`rounded-2xl p-6 border ${stabilityToneInfo.border} ${stabilityToneInfo.bg} flex flex-col justify-between`}>
+									<div>
+										<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70">Decision Stability</div>
+										<div className="text-3xl md:text-4xl font-black tabular-nums leading-none mt-2">
+											<span className={stabilityToneInfo.color}>{decisionStability === null ? 'N/A' : `${Math.round(decisionStability)}%`}</span>
+										</div>
+
+										{/* Visual indicator: six bands, filled up to the stability level */}
+										<div className="mt-4 flex items-center gap-1" role="img" aria-label={`Decision stability ${decisionStability === null ? 'not assessed' : `${Math.round(decisionStability)} percent`}`}>
+											{[0, 1, 2, 3, 4, 5].map(i => (
+												<span
+													key={i}
+													className={`h-2.5 flex-1 rounded-full transition-all ${decisionStability !== null && i < Math.ceil(stabilityBarWidth(decisionStability) / (100 / 6)) ? stabilityToneInfo.dot : 'bg-black/30'}`}
+												/>
+											))}
+										</div>
+										<div className="mt-3 h-1.5 w-full rounded-full bg-black/40 overflow-hidden">
+											<div className={`h-full rounded-full ${stabilityToneInfo.dot}`} style={{ width: `${stabilityBarWidth(decisionStability)}%` }} />
+										</div>
+
+										<div className={`mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${stabilityToneInfo.color}`}>
+											<span className={`w-2 h-2 rounded-full ${stabilityToneInfo.dot}`} /> {stabilityToneInfo.label}
+										</div>
+										<p className="text-xs text-amber-100/70 mt-2 leading-relaxed">{stabilityToneInfo.explanation}</p>
+										{reliability && (
+											<div className="mt-3 text-[10px] font-bold uppercase tracking-wider text-amber-500/50">
+												Rule-based · {reliability.is_statistically_calibrated ? 'calibrated' : 'not a statistical probability'}
+											</div>
+										)}
+									</div>
+									<div className={`mt-4 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${suggestedTone.text}`}>
+										<span className={`w-2 h-2 rounded-full ${suggestedTone.dot}`} /> {aiStatus}
+									</div>
+								</div>
+
 								{/* Data quality card */}
 								<div className={`md:col-span-2 rounded-2xl p-6 border ${dqTone.border} ${dqTone.bg} flex flex-col justify-between`}>
 									<div className="flex items-baseline justify-between mb-3">
 										<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70">Data Quality</div>
-										<div className={`text-2xl font-black uppercase tracking-wider ${dqTone.color}`}>{dataQuality ? dqTone.label : 'N/A'}</div>
+										<div className={`text-2xl font-black uppercase tracking-wider ${dqTone.color}`}>{dqTone.label}</div>
 									</div>
 									{dataQuality ? (
 										<>
 											<div className="h-3 w-full rounded-full bg-black/40 overflow-hidden">
-												<div className={`h-full rounded-full transition-all duration-500 ${dqTone.dot}`} style={{ width: `${Math.round(Math.min(1, Math.max(0, dataQuality.validity_ratio)) * 100)}%` }} />
+												<div className={`h-full rounded-full transition-all duration-500 ${dqTone.dot}`} style={{ width: `${dataQualityBarWidth(dataQuality)}%` }} />
 											</div>
+											{dqTone.explanation && (
+												<p className={`text-sm mt-3 leading-relaxed ${dqTone.color}`}>{dqTone.explanation}</p>
+											)}
 											<ul className="mt-4 space-y-1.5">
 												{Object.values(dataQuality.fields || {}).map(f => (
 													<li key={f.field} className="flex items-center gap-2 text-sm">
 														<span className={`w-2 h-2 rounded-full flex-shrink-0 ${f.valid ? 'bg-emerald-400' : 'bg-red-400'}`} />
 														<span className="text-amber-100/80 font-semibold">{f.label}</span>
-														<span className="text-amber-100/50">{f.valid ? 'verified' : 'missing / invalid'}</span>
+														<span className="text-amber-100/50">{f.valid ? 'provided and valid' : 'missing / invalid'}</span>
 													</li>
 												))}
 											</ul>
 										</>
 									) : (
-										<p className="text-sm text-amber-100/60">Data quality is not reported for this application.</p>
+										<p className="text-sm text-amber-100/60">Data completeness is not assessed for this application type.</p>
 									)}
-								</div>
-
-								{/* Decision stability card */}
-								<div className={`rounded-2xl p-6 border ${stabilityToneInfo.border} ${stabilityToneInfo.bg} flex flex-col justify-between`}>
-									<div>
-										<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70">Decision Stability</div>
-										<div className={`text-2xl font-black uppercase tracking-wider mt-2 ${stabilityToneInfo.color}`}>{decisionStability ? stabilityToneInfo.label : 'N/A'}</div>
-										{decisionStability && decisionStability.agreement_ratio !== null ? (
-											<div className="text-xs text-amber-100/60 mt-1">
-												Held in {Math.round(decisionStability.agreement_ratio * 100)}% of {decisionStability.checks_run} re-checks
-											</div>
-										) : (
-											<div className="text-xs text-amber-100/60 mt-1">
-												{decisionStability ? 'Not assessed — no recommendation issued' : 'Stability is not reported for this application.'}
-											</div>
-										)}
-									</div>
-									<div className={`mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${stabilityToneInfo.color}`}>
-										<span className={`w-2 h-2 rounded-full ${stabilityToneInfo.dot}`} /> {aiStatus}
-									</div>
 								</div>
 							</div>
 
@@ -875,11 +902,14 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 										<p className="text-lg text-gray-100 leading-relaxed font-medium">{aiReasoning || 'No analysis available for this application.'}</p>
 									</div>
 
-									{/* Row 3: approval probability + critical factors (risk score lives once, in the KPI row above) */}
+									{/* Row 3: decision score + critical factors (risk score lives once, in the KPI row above) */}
 									<div className="p-6 grid grid-cols-2 gap-4">
 										<div>
-											<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-1">Approval Probability</div>
-											<div className="text-2xl font-black tabular-nums text-white">{approvalProb === null ? 'N/A' : `${approvalProb}%`}</div>
+											<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-1">Decision Score</div>
+											<div className="text-2xl font-black tabular-nums text-white">{decisionScore === null ? 'N/A' : decisionScore}</div>
+											<div className="text-xs text-amber-100/50 mt-1">
+												{approvalThreshold === null ? 'Approval threshold not reported' : `Approval threshold: ${approvalThreshold}`}
+											</div>
 										</div>
 										<div>
 											<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-1">Critical Factors</div>
@@ -966,8 +996,11 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 										<div className={`text-lg font-black ${suggestedTone.text}`}>{aiStatus}</div>
 									</div>
 									<div className="bg-[#1f1613] p-5 rounded-2xl border border-amber-900/30">
-										<div className="text-[11px] uppercase font-bold tracking-wider text-amber-500/60 mb-2">Approval Probability</div>
-										<div className="text-lg font-black text-white">{approvalProb === null ? 'N/A' : `${approvalProb}%`}</div>
+										<div className="text-[11px] uppercase font-bold tracking-wider text-amber-500/60 mb-2">Decision Score</div>
+										<div className="text-lg font-black text-white">
+											{decisionScore === null ? 'N/A' : decisionScore}
+											{approvalThreshold !== null && <span className="text-xs font-bold text-amber-500/60 ml-1">/ threshold {approvalThreshold}</span>}
+										</div>
 									</div>
 									{aiResult?.fairness && (
 										<div className="bg-[#1f1613] p-5 rounded-2xl border border-amber-900/30">

@@ -1,6 +1,7 @@
 import React from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { AiResultType } from '../lib/types';
+import AssessmentDetails from './AssessmentDetails';
 
 interface AiResultProps {
 	result: AiResultType;
@@ -34,6 +35,11 @@ export default function AiResult({ result, onReset }: AiResultProps) {
 				<h1 className={`text-4xl font-black mb-4 tracking-tight ${isApproved ? 'text-white' : 'text-red-100'}`}>
 					{isApproved ? "Congratulations! Your application has been approved." : "Application Denied"}
 				</h1>
+
+				{/* HOW THIS WAS ASSESSED - stability + data completeness (never a prediction) */}
+				<div className="mb-8 text-left">
+					<AssessmentDetails aiResult={result} observedDecision={decisionText} />
+				</div>
 
 				{/* REASON FOR DECISION - Always show summary */}
 				{result.summary && (

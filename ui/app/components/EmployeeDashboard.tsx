@@ -5,7 +5,15 @@ import { CaseData } from '../lib/types';
 import { CATEGORIES, CATEGORY_CONFIG } from '../lib/constants';
 import DonutChart from './DonutChart';
 import { api } from '../lib/api';
-import { getRiskScore, stripRiskClaim, riskTone as riskToneFor } from '../lib/risk';
+import {
+	getRiskScore,
+	stripRiskClaim,
+	riskTone as riskToneFor,
+	getDataQuality,
+	getDecisionStability,
+	dataQualityTone,
+	stabilityTone,
+} from '../lib/risk';
 import PolicyManager from './PolicyManager';
 import ExplanationEditor from './ExplanationEditor';
 
@@ -476,7 +484,6 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 	];
 
 	// --- Derived case details (shared by all 4 consoles) ---
-	const confidencePct = Math.round((activeCase?.model_output.confidence || 0) * 100);
 	const aiResult = activeCase?.ai_result as any;
 	const aiDecision = aiResult?.decision;
 	const aiStatus: string =
@@ -496,6 +503,15 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 	const criticalFactors: string[] = aiResult?.key_metrics?.critical_factors || [];
 	const suggestedTone = statusTone(aiStatus);
 	const riskTone = riskToneFor(riskScore);
+
+	// Transparent metrics for loan cases (replaces the former "Model Confidence")
+	const dataQuality = getDataQuality(aiResult);
+	const decisionStability = getDecisionStability(aiResult);
+	const dqTone = dataQualityTone(dataQuality?.quality_level);
+	const stabilityToneInfo = stabilityTone(decisionStability?.level);
+	const dataIssues = dataQuality
+		? Object.values(dataQuality.fields || {}).filter(f => !f.valid)
+		: [];
 
 	// Highlight grid fields + remaining secondary fields
 	const highlightKeys = activeCase ? HIGHLIGHT_FIELDS[activeCase.domain] || [] : [];
@@ -732,26 +748,57 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 								</div>
 							</div>
 
-							{/* ===== KPI ROW: MODEL CONFIDENCE (replaces donut) ===== */}
+							{/* ===== KPI ROW: DATA QUALITY, DECISION STABILITY, RISK ===== */}
 							<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-								{/* Confidence progress card */}
-								<div className="md:col-span-2 bg-[#291d1a] border border-amber-900/30 rounded-2xl p-6">
+								{/* Data quality card */}
+								<div className={`md:col-span-2 rounded-2xl p-6 border ${dqTone.border} ${dqTone.bg} flex flex-col justify-between`}>
 									<div className="flex items-baseline justify-between mb-3">
-										<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70">Model Confidence</div>
-										<div className="text-3xl md:text-4xl font-black text-white tabular-nums leading-none">{confidencePct}%</div>
+										<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70">Data Quality</div>
+										<div className={`text-2xl font-black uppercase tracking-wider ${dqTone.color}`}>{dataQuality ? dqTone.label : 'N/A'}</div>
 									</div>
-									<div className="h-3 w-full rounded-full bg-black/40 overflow-hidden">
-										<div className="h-full rounded-full bg-amber-400 transition-all duration-500" style={{ width: `${Math.min(100, Math.max(0, confidencePct))}%` }} />
-									</div>
-									<div className="flex items-center justify-between mt-3">
-										<span className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${suggestedTone.text}`}>
-											<span className={`w-2 h-2 rounded-full ${suggestedTone.dot}`} /> {aiStatus}
-										</span>
-										<span className="text-[11px] font-bold text-amber-500/60 uppercase tracking-wider">Automated Assessment</span>
-									</div>
+									{dataQuality ? (
+										<>
+											<div className="h-3 w-full rounded-full bg-black/40 overflow-hidden">
+												<div className={`h-full rounded-full transition-all duration-500 ${dqTone.dot}`} style={{ width: `${Math.round(Math.min(1, Math.max(0, dataQuality.validity_ratio)) * 100)}%` }} />
+											</div>
+											<ul className="mt-4 space-y-1.5">
+												{Object.values(dataQuality.fields || {}).map(f => (
+													<li key={f.field} className="flex items-center gap-2 text-sm">
+														<span className={`w-2 h-2 rounded-full flex-shrink-0 ${f.valid ? 'bg-emerald-400' : 'bg-red-400'}`} />
+														<span className="text-amber-100/80 font-semibold">{f.label}</span>
+														<span className="text-amber-100/50">{f.valid ? 'verified' : 'missing / invalid'}</span>
+													</li>
+												))}
+											</ul>
+										</>
+									) : (
+										<p className="text-sm text-amber-100/60">Data quality is not reported for this application.</p>
+									)}
 								</div>
 
-								{/* Risk score card */}
+								{/* Decision stability card */}
+								<div className={`rounded-2xl p-6 border ${stabilityToneInfo.border} ${stabilityToneInfo.bg} flex flex-col justify-between`}>
+									<div>
+										<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70">Decision Stability</div>
+										<div className={`text-2xl font-black uppercase tracking-wider mt-2 ${stabilityToneInfo.color}`}>{decisionStability ? stabilityToneInfo.label : 'N/A'}</div>
+										{decisionStability && decisionStability.agreement_ratio !== null ? (
+											<div className="text-xs text-amber-100/60 mt-1">
+												Held in {Math.round(decisionStability.agreement_ratio * 100)}% of {decisionStability.checks_run} re-checks
+											</div>
+										) : (
+											<div className="text-xs text-amber-100/60 mt-1">
+												{decisionStability ? 'Not assessed — no recommendation issued' : 'Stability is not reported for this application.'}
+											</div>
+										)}
+									</div>
+									<div className={`mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${stabilityToneInfo.color}`}>
+										<span className={`w-2 h-2 rounded-full ${stabilityToneInfo.dot}`} /> {aiStatus}
+									</div>
+								</div>
+							</div>
+
+							{/* Risk score card */}
+							<div className="grid grid-cols-1 gap-4">
 								<div className={`rounded-2xl p-6 border ${riskTone.border} ${riskTone.bg} flex flex-col justify-between`}>
 									<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70">Risk Score</div>
 									<div className="text-4xl font-black tabular-nums leading-none mt-2">
@@ -763,6 +810,22 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 									</div>
 								</div>
 							</div>
+
+							{/* ===== DATA ISSUES → HUMAN REVIEW (loan, blocked application) ===== */}
+							{dataIssues.length > 0 && (
+								<div className="bg-orange-500/10 border border-orange-500/50 p-6 rounded-2xl">
+									<h3 className="text-xl font-bold text-orange-400 mb-2">Insufficient Data — Routed for Human Review</h3>
+									<p className="text-amber-100/70 text-sm mb-3">No automated loan recommendation was made. The following information is missing or invalid:</p>
+									<ul className="space-y-2">
+										{dataIssues.map(f => (
+											<li key={f.field} className="flex gap-3 text-base text-amber-100/90 leading-relaxed">
+												<span className="mt-2 w-1.5 h-1.5 rounded-full bg-orange-400 flex-shrink-0" />
+												<span>{f.message}</span>
+											</li>
+										))}
+									</ul>
+								</div>
+							)}
 
 							{/* ===== PENDING ACTIONS ===== */}
 							{activeCase.model_output.label === 'Pending' && (

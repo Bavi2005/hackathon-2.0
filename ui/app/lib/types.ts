@@ -35,10 +35,42 @@ export type AiResultType = {
 		concerns: string;
 	};
 	key_metrics?: {
-		risk_score: number;
-		approval_probability: number;
+		risk_score: number | null;
+		approval_probability: number | null;
 		critical_factors: string[];
 	};
+	requires_human_review?: boolean;
+	/** Loan only: validation report for the required inputs. */
+	data_quality?: DataQualityType;
+	/** Loan only: how often the decision held under small input perturbations. */
+	decision_stability?: DecisionStabilityType;
+};
+
+export type DataQualityField = {
+	field: string;
+	label: string;
+	provided: boolean;
+	valid: boolean;
+	value: number | null;
+	issue: string | null;
+	message: string | null;
+};
+
+export type DataQualityType = {
+	status: string;
+	valid: boolean;
+	quality_level: string;
+	validity_ratio: number;
+	required_fields: string[];
+	fields: Record<string, DataQualityField>;
+};
+
+export type DecisionStabilityType = {
+	level: string;
+	agreement_ratio: number | null;
+	checks_run: number;
+	sensitivity_points: number;
+	checks: { changes: Record<string, number>; status: string; risk_score: number }[];
 };
 
 export type OverrideExplanation = {

@@ -16,6 +16,9 @@ const transform = (app: any): CaseData => {
 	
 	// Check if application has been reviewed (not pending anymore)
 	const isReviewed = app.status === 'approved' || app.status === 'rejected' || app.status === 'completed';
+	// Applications blocked on missing/invalid data are routed for human review,
+	// so they belong in the pending queue rather than being shown as decided.
+	const needsCorrection = app.status === 'needs_correction';
 	
 	// For customer result view, show full explanation (no truncation)
 	const customerSummary = isReviewed
@@ -42,7 +45,9 @@ const transform = (app: any): CaseData => {
 		},
 		model_output: {
 			label: isReviewed ? (app.final_decision?.toUpperCase() || app.status?.toUpperCase() || 'COMPLETED') : 'Pending',
-			confidence: app.ai_result?.decision?.confidence || null
+			// Confidence is only surfaced when the backend actually measured one;
+			// the old score-derived value is no longer generated.
+			confidence: typeof app.ai_result?.decision?.confidence === 'number' ? app.ai_result.decision.confidence : null
 		},
 		explanation: {
 			// Full summary for customers (no truncation)
@@ -50,7 +55,9 @@ const transform = (app: any): CaseData => {
 			// Full reasoning available for employee dashboard
 			fullReasoning: isReviewed
 				? `${aiReasoning}${reviewerComment ? ` | ${reviewerComment}` : ""}`
-				: `AI Suggestion: ${app.ai_result?.decision?.status || 'Processing'}. ${aiReasoning}`
+				: needsCorrection
+					? aiReasoning
+					: `AI Suggestion: ${app.ai_result?.decision?.status || 'Processing'}. ${aiReasoning}`
 		},
 		counterfactual: app.ai_result?.counterfactuals ? JSON.stringify(app.ai_result.counterfactuals[0]) : "N/A",
 		applicant_name: app.data?.full_name || app.data?.applicant_name,

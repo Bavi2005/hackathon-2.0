@@ -10,8 +10,10 @@ interface AuditEntry {
     submitted_at: string;
     applicant_data: Record<string, any>;
     ai_decision: string;
-    ai_confidence: number;
+    ai_confidence: number | null;
     ai_reasoning: string;
+    data_quality?: { status: string; valid: boolean; quality_level: string; validity_ratio: number } | null;
+    decision_stability?: { level: string; agreement_ratio: number | null; checks_run: number } | null;
     final_status: string;
     final_decision: string;
     reviewed_at: string | null;
@@ -244,7 +246,7 @@ export default function AuditTrailPage() {
                                     <th className="text-left px-6 py-4 text-xs font-bold uppercase text-slate-400 tracking-wider">Domain</th>
                                     <th className="text-left px-6 py-4 text-xs font-bold uppercase text-slate-400 tracking-wider">Applicant</th>
                                     <th className="text-left px-6 py-4 text-xs font-bold uppercase text-slate-400 tracking-wider">AI Decision</th>
-                                    <th className="text-left px-6 py-4 text-xs font-bold uppercase text-slate-400 tracking-wider">Confidence</th>
+                                    <th className="text-left px-6 py-4 text-xs font-bold uppercase text-slate-400 tracking-wider">Data Quality / Stability</th>
                                     <th className="text-left px-6 py-4 text-xs font-bold uppercase text-slate-400 tracking-wider">Submitted</th>
                                     <th className="text-left px-6 py-4 text-xs font-bold uppercase text-slate-400 tracking-wider">Reviewed</th>
                                     <th className="text-left px-6 py-4 text-xs font-bold uppercase text-slate-400 tracking-wider">Comment</th>
@@ -296,16 +298,15 @@ export default function AuditTrailPage() {
                                                 </span>
                                             </td>
                                             <td className="px-6 py-4">
-                                                {entry.ai_confidence ? (
-                                                    <div className="flex items-center gap-2">
-                                                        <div className="w-16 h-2 bg-slate-800 rounded-full overflow-hidden">
-                                                            <div 
-                                                                className="h-full bg-cyan-500 rounded-full"
-                                                                style={{ width: `${Math.round(entry.ai_confidence * 100)}%` }}
-                                                            />
-                                                        </div>
-                                                        <span className="text-xs text-slate-400">
-                                                            {Math.round(entry.ai_confidence * 100)}%
+                                                {entry.data_quality ? (
+                                                    <div className="flex flex-col gap-1 text-xs">
+                                                        <span className="text-slate-300">
+                                                            Data: <span className="font-semibold uppercase">{entry.data_quality.quality_level}</span>
+                                                        </span>
+                                                        <span className="text-slate-400">
+                                                            Stability: <span className="font-semibold uppercase">
+                                                                {entry.decision_stability?.level?.replace('_', ' ') || '-'}
+                                                            </span>
                                                         </span>
                                                     </div>
                                                 ) : (

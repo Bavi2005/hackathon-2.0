@@ -201,7 +201,7 @@ export default function EmployeeDashboard() {
                                         <div className={`text-xs font-bold ${
                                             app.ai_result.decision.status.toUpperCase() === 'APPROVED' ? 'text-green-400' : 'text-red-400'
                                         }`}>
-                                            {app.ai_result.decision.confidence ? Math.round(app.ai_result.decision.confidence * 100) : 0}% Conf.
+                                            {app.ai_result.decision.status}
                                         </div>
                                     )}
                                 </div>

@@ -14,7 +14,7 @@
       "loan_amount": 150000,
       "loan_purpose": "Home"
     },
-    "status": "pending_human",
+    "status": "completed",
     "id": "448fcc22",
     "timestamp": "2026-12-06T15:09:08.974668+00:00",
     "ai_result": {
@@ -60,7 +60,12 @@
         "engine": "qwen2.5-0.5b-ollama",
         "timestamp": "2026-12-06T15:09:08.976171+00:00"
       }
-    }
+    },
+    "final_decision": "approved",
+    "reviewer_comment": "Based on automated analysis: Good income, Fair credit. Risk score: 75/100.\n\nDetailed Analysis:\nYour monthly income of RM7,000 (RM84,000/year) shows solid financial standing and meets our standard requirements. Your credit score of 601 is within acceptable range but not optimal. A score above 700 would qualify you for better interest rates.",
+    "reviewed_at": "2026-12-07T12:09:27.910194+00:00",
+    "is_override": false,
+    "override_explanation": null
   },
   {
     "domain": "loan",
@@ -77,7 +82,7 @@
       "loan_amount": 85000,
       "loan_purpose": "Vehicle"
     },
-    "status": "pending_human",
+    "status": "completed",
     "id": "ab509038",
     "timestamp": "2026-12-06T15:58:34.764309+00:00",
     "ai_result": {
@@ -123,6 +128,354 @@
         "engine": "qwen2.5-0.5b-ollama",
         "timestamp": "2026-12-06T15:58:34.774727+00:00"
       }
+    },
+    "final_decision": "rejected",
+    "reviewer_comment": "After manual review by our assessment officer, this application has been declined. While automated screening passed, additional scrutiny revealed the following concerns (Additional Verification Required):\n\nAlthough your application met automated screening criteria (income: RM6,500/month, credit score: 710, loan amount: RM85,000), our assessment officer identified discrepancies during document verification that require clarification. This includes potential inconsistencies between declared income and supporting documentation.",
+    "reviewed_at": "2026-12-07T12:09:21.658702+00:00",
+    "is_override": true,
+    "override_explanation": {
+      "summary": "Your loan application has been declined after manual review by our assessment officer.",
+      "detailed_reasoning": "After manual review by our assessment officer, this application has been declined. While automated screening passed, additional scrutiny revealed the following concerns (Additional Verification Required):\n\nAlthough your application met automated screening criteria (income: RM6,500/month, credit score: 710, loan amount: RM85,000), our assessment officer identified discrepancies during document verification that require clarification. This includes potential inconsistencies between declared income and supporting documentation.",
+      "next_steps": [
+        "Step 1: Ensure all income documentation (payslips, bank statements, EA forms) accurately reflect your declared monthly income",
+        "Step 2: Provide additional verification documents such as employment letter, latest 6 months bank statements, and proof of other income sources if applicable",
+        "Step 3: Contact our customer service team to understand specific documentation requirements before reapplying"
+      ],
+      "conditions": [],
+      "override_context": "While automated screening passed, additional scrutiny during manual review identified concerns that require the application to be declined at this time.",
+      "counterfactuals": [
+        "Step 1: Ensure all income documentation (payslips, bank statements, EA forms) accurately reflect your declared monthly income",
+        "Step 2: Provide additional verification documents such as employment letter, latest 6 months bank statements, and proof of other income sources if applicable",
+        "Step 3: Contact our customer service team to understand specific documentation requirements before reapplying"
+      ]
+    }
+  },
+  {
+    "domain": "insurance",
+    "data": {
+      "full_name": "Kumar A/L Selvam",
+      "age": 42,
+      "policy_type": "Vehicle",
+      "policy_years": 6,
+      "previous_claims": 1,
+      "claim_amount": 8500,
+      "incident_severity": "moderate",
+      "location_type": "urban",
+      "annual_premium": 2400
+    },
+    "status": "completed",
+    "id": "725fa16e",
+    "timestamp": "2026-12-07T07:40:47.271604+00:00",
+    "ai_result": {
+      "decision_type": "insurance",
+      "applicant": {
+        "full_name": "Kumar A/L Selvam",
+        "age": 42,
+        "policy_type": "Vehicle",
+        "policy_years": 6,
+        "previous_claims": 1,
+        "claim_amount": 8500,
+        "incident_severity": "moderate",
+        "location_type": "urban",
+        "annual_premium": 2400
+      },
+      "decision": {
+        "status": "APPROVED",
+        "confidence": 0.85,
+        "reasoning": "Based on automated analysis: No prior claims. Risk score: 75/100.\n\nDetailed Analysis:\nYour age of 42 is within standard risk parameters for insurance coverage. Your clean claims history demonstrates responsible usage of insurance and low risk profile, qualifying you for preferred rates."
+      },
+      "counterfactuals": [],
+      "fairness": {
+        "assessment": "Fair",
+        "concerns": "Automated rule-based evaluation"
+      },
+      "key_metrics": {
+        "risk_score": 25,
+        "approval_probability": 0.75,
+        "critical_factors": [
+          "No prior claims"
+        ]
+      },
+      "alternative_reasoning": "After manual review by our assessment officer, this application has been declined. While automated screening passed, additional scrutiny revealed the following concerns (Age-Related Risk Assessment):\n\nAt age 42, you are entering a demographic bracket with statistically higher claim rates. While this doesn't disqualify you, our underwriter determined that the current premium structure doesn't adequately account for this elevated risk.",
+      "alternative_counterfactuals": [
+        "Step 1: Consider alternative policy structures with adjusted coverage that better match your risk profile"
+      ],
+      "audit": {
+        "engine": "qwen2.5-0.5b-ollama",
+        "timestamp": "2026-12-07T07:40:47.281631+00:00"
+      }
+    },
+    "final_decision": "approved",
+    "reviewer_comment": "Based on automated analysis: No prior claims. Risk score: 75/100.\n\nDetailed Analysis:\nYour age of 42 is within standard risk parameters for insurance coverage. Your clean claims history demonstrates responsible usage of insurance and low risk profile, qualifying you for preferred rates.",
+    "reviewed_at": "2026-12-07T12:31:51.799751+00:00",
+    "is_override": false,
+    "override_explanation": null
+  },
+  {
+    "domain": "job",
+    "data": {
+      "full_name": "Daniel Lim Wei Jie",
+      "job_title": "Software Engineer",
+      "years_experience": 4,
+      "education_level": "Bachelor",
+      "companies_worked": 3,
+      "career_gaps": 0,
+      "expected_salary": 7000
+    },
+    "status": "completed",
+    "id": "214b71d4",
+    "timestamp": "2026-12-07T07:54:23.634771+00:00",
+    "ai_result": {
+      "decision_type": "job",
+      "applicant": {
+        "full_name": "Daniel Lim Wei Jie",
+        "job_title": "Software Engineer",
+        "years_experience": 4,
+        "education_level": "Bachelor",
+        "companies_worked": 3,
+        "career_gaps": 0,
+        "expected_salary": 7000
+      },
+      "decision": {
+        "status": "APPROVED",
+        "confidence": 0.7,
+        "reasoning": "Based on automated analysis: Some experience. Risk score: 60/100.\n\nDetailed Analysis:\nWith 4 years of experience, you meet our minimum requirements, though candidates with 5+ years are typically preferred. Consider obtaining relevant certifications or completing a degree program to strengthen your candidacy. Your skills alignment score of 70% suggests some gaps with job requirements. Consider developing skills more closely aligned with the role."
+      },
+      "counterfactuals": [],
+      "fairness": {
+        "assessment": "Fair",
+        "concerns": "Automated rule-based evaluation"
+      },
+      "key_metrics": {
+        "risk_score": 40,
+        "approval_probability": 0.6,
+        "critical_factors": [
+          "Some experience"
+        ]
+      },
+      "alternative_reasoning": "After manual review by our assessment officer, this application has been declined. While automated screening passed, additional scrutiny revealed the following concerns (Partial Skills Alignment):\n\nYour skills assessment score of 70% indicates partial alignment with position requirements. While meeting minimum thresholds, our hiring manager identified specific technical competencies where additional development would be needed.",
+      "alternative_counterfactuals": [
+        "Step 1: Acquire certifications or training in the specific skills gaps identified for this role"
+      ],
+      "audit": {
+        "engine": "qwen2.5-0.5b-ollama",
+        "timestamp": "2026-12-07T07:54:23.639838+00:00"
+      }
+    },
+    "final_decision": "rejected",
+    "reviewer_comment": "After manual review by our assessment officer, this application has been declined. While automated screening passed, additional scrutiny revealed the following concerns (Partial Skills Alignment):\n\nYour skills assessment score of 70% indicates partial alignment with position requirements. While meeting minimum thresholds, our hiring manager identified specific technical competencies where additional development would be needed.",
+    "reviewed_at": "2026-12-07T12:30:49.068402+00:00",
+    "is_override": true,
+    "override_explanation": {
+      "summary": "Your job application has been declined after manual review by our assessment officer.",
+      "detailed_reasoning": "After manual review by our assessment officer, this application has been declined. While automated screening passed, additional scrutiny revealed the following concerns (Partial Skills Alignment):\n\nYour skills assessment score of 70% indicates partial alignment with position requirements. While meeting minimum thresholds, our hiring manager identified specific technical competencies where additional development would be needed.",
+      "next_steps": [
+        "Step 1: Acquire certifications or training in the specific skills gaps identified for this role"
+      ],
+      "conditions": [],
+      "override_context": "While automated screening passed, additional scrutiny during manual review identified concerns that require the application to be declined at this time.",
+      "counterfactuals": [
+        "Step 1: Acquire certifications or training in the specific skills gaps identified for this role"
+      ]
+    }
+  },
+  {
+    "domain": "credit",
+    "data": {
+      "full_name": "Nurul Huda Binti Ismail",
+      "customer_id": "CUST-100245",
+      "credit_score": 745,
+      "accounts_open": 4,
+      "late_payments": 1,
+      "credit_utilization": 0.32,
+      "annual_income": 78000,
+      "credit_history_years": 9,
+      "defaults": 0
+    },
+    "status": "completed",
+    "id": "4322169a",
+    "timestamp": "2026-12-07T12:07:27.741127+00:00",
+    "ai_result": {
+      "decision_type": "credit",
+      "applicant": {
+        "full_name": "Nurul Huda Binti Ismail",
+        "customer_id": "CUST-100245",
+        "credit_score": 745,
+        "accounts_open": 4,
+        "late_payments": 1,
+        "credit_utilization": 0.32,
+        "annual_income": 78000,
+        "credit_history_years": 9,
+        "defaults": 0
+      },
+      "decision": {
+        "status": "APPROVED",
+        "confidence": 0.95,
+        "reasoning": "Based on automated analysis: Good income, Employed, Excellent credit score. Risk score: 100/100.\n\nDetailed Analysis:\nYour income of RM78,000/year meets our credit requirements and indicates stable financial standing. Your current employment status provides assurance of stable income flow for meeting credit obligations. Your credit score of 745 demonstrates an excellent credit history and responsible financial behavior. Your age of 30 years falls within our preferred demographic, typically associated with stable income and responsible credit behavior."
+      },
+      "counterfactuals": [],
+      "fairness": {
+        "assessment": "Fair",
+        "concerns": "Automated rule-based evaluation"
+      },
+      "key_metrics": {
+        "risk_score": 0,
+        "approval_probability": 1.0,
+        "critical_factors": [
+          "Good income",
+          "Employed",
+          "Excellent credit score"
+        ]
+      },
+      "alternative_reasoning": "After manual review by our assessment officer, this application has been declined. While automated screening passed, additional scrutiny revealed the following concerns (Credit History Pattern Concerns):\n\nManual review of your credit history (score: 745) identified patterns suggesting potential financial stress. While your score meets automated thresholds, recent inquiry patterns and account activity raised concerns about near-term creditworthiness.",
+      "alternative_counterfactuals": [
+        "Step 1: Maintain current credit accounts without opening new ones for 6 months",
+        "Step 2: Ensure all payments are made on or before due dates",
+        "Step 3: Reapply after demonstrating 6 months of stable credit behavior"
+      ],
+      "audit": {
+        "engine": "qwen2.5-0.5b-ollama",
+        "timestamp": "2026-12-07T12:07:27.743062+00:00"
+      }
+    },
+    "final_decision": "approved",
+    "reviewer_comment": "Based on automated analysis: Good income, Employed, Excellent credit score. Risk score: 100/100.\n\nDetailed Analysis:\nYour income of RM78,000/year meets our credit requirements and indicates stable financial standing. Your current employment status provides assurance of stable income flow for meeting credit obligations. Your credit score of 745 demonstrates an excellent credit history and responsible financial behavior. Your age of 30 years falls within our preferred demographic, typically associated with stable income and responsible credit behavior.",
+    "reviewed_at": "2026-12-07T12:10:14.960234+00:00",
+    "is_override": false,
+    "override_explanation": null
+  },
+  {
+    "domain": "insurance",
+    "data": {
+      "full_name": "Kumar A/L Selvam",
+      "age": 29,
+      "policy_type": "Vehicle",
+      "policy_years": 6,
+      "previous_claims": 0,
+      "claim_amount": 3000,
+      "incident_severity": "minor",
+      "location_type": "urban",
+      "annual_premium": 1800
+    },
+    "status": "completed",
+    "id": "3cce0713",
+    "timestamp": "2026-12-07T12:07:45.224998+00:00",
+    "ai_result": {
+      "decision_type": "insurance",
+      "applicant": {
+        "full_name": "Kumar A/L Selvam",
+        "age": 29,
+        "policy_type": "Vehicle",
+        "policy_years": 6,
+        "previous_claims": 0,
+        "claim_amount": 3000,
+        "incident_severity": "minor",
+        "location_type": "urban",
+        "annual_premium": 1800
+      },
+      "decision": {
+        "status": "APPROVED",
+        "confidence": 0.95,
+        "reasoning": "Based on automated analysis: Young age, No prior claims. Risk score: 90/100.\n\nDetailed Analysis:\nAt 29 years old, you fall into a lower-risk age bracket with statistically fewer claims and health issues. Your clean claims history demonstrates responsible usage of insurance and low risk profile, qualifying you for preferred rates."
+      },
+      "counterfactuals": [],
+      "fairness": {
+        "assessment": "Fair",
+        "concerns": "Automated rule-based evaluation"
+      },
+      "key_metrics": {
+        "risk_score": 10,
+        "approval_probability": 0.9,
+        "critical_factors": [
+          "Young age",
+          "No prior claims"
+        ]
+      },
+      "alternative_reasoning": "After manual review by our assessment officer, this application has been declined. While automated screening passed, additional scrutiny revealed the following concerns (Underwriting Risk Assessment):\n\nWhile your application passed automated screening, our underwriting team identified lifestyle or occupation factors that increase risk exposure beyond standard policy parameters. This assessment is based on comprehensive risk evaluation that considers factors not fully captured in the application form.",
+      "alternative_counterfactuals": [
+        "Step 1: Request a detailed risk assessment report from our underwriting team",
+        "Step 2: Consider applying for an alternative policy type with different coverage parameters",
+        "Step 3: Address any modifiable risk factors before reapplying in 6-12 months"
+      ],
+      "audit": {
+        "engine": "qwen2.5-0.5b-ollama",
+        "timestamp": "2026-12-07T12:07:45.226414+00:00"
+      }
+    },
+    "final_decision": "approved",
+    "reviewer_comment": "Based on automated analysis: Young age, No prior claims. Risk score: 90/100.\n\nDetailed Analysis:\nAt 29 years old, you fall into a lower-risk age bracket with statistically fewer claims and health issues. Your clean claims history demonstrates responsible usage of insurance and low risk profile, qualifying you for preferred rates.",
+    "reviewed_at": "2026-12-07T12:31:52.360384+00:00",
+    "is_override": false,
+    "override_explanation": null
+  },
+  {
+    "domain": "job",
+    "data": {
+      "full_name": "Kevin Tan",
+      "job_title": "Junior Developer",
+      "years_experience": 0,
+      "education_level": "High School",
+      "companies_worked": 1,
+      "career_gaps": 0,
+      "expected_salary": 3000
+    },
+    "status": "completed",
+    "id": "81b3d4e8",
+    "timestamp": "2026-12-07T12:08:10.041670+00:00",
+    "ai_result": {
+      "decision_type": "job",
+      "applicant": {
+        "full_name": "Kevin Tan",
+        "job_title": "Junior Developer",
+        "years_experience": 0,
+        "education_level": "High School",
+        "companies_worked": 1,
+        "career_gaps": 0,
+        "expected_salary": 3000
+      },
+      "decision": {
+        "status": "REJECTED",
+        "confidence": 0.55,
+        "reasoning": "Based on automated analysis: Standard evaluation criteria applied. Risk score: 45/100.\n\nDetailed Analysis:\nYour experience of 0 years is below our preferred threshold. We typically look for candidates with at least 2 years of relevant experience. Consider obtaining relevant certifications or completing a degree program to strengthen your candidacy. Your skills alignment score of 70% suggests some gaps with job requirements. Consider developing skills more closely aligned with the role."
+      },
+      "counterfactuals": [
+        "Step 1: Gain more industry experience through internships, projects, or entry-level positions before reapplying"
+      ],
+      "fairness": {
+        "assessment": "Fair",
+        "concerns": "Automated rule-based evaluation"
+      },
+      "key_metrics": {
+        "risk_score": 55,
+        "approval_probability": 0.45,
+        "critical_factors": []
+      },
+      "alternative_reasoning": "After manual review by our assessment officer, this application has been approved with conditions. Interview performance and references demonstrated potential that outweighs experience gaps. Candidate shows strong learning ability and cultural fit that supports hiring decision.",
+      "alternative_counterfactuals": [],
+      "audit": {
+        "engine": "qwen2.5-0.5b-ollama",
+        "timestamp": "2026-12-07T12:08:10.044010+00:00"
+      }
+    },
+    "final_decision": "approved",
+    "reviewer_comment": "After manual review by our assessment officer, this application has been approved with conditions. Interview performance and references demonstrated potential that outweighs experience gaps. Candidate shows strong learning ability and cultural fit that supports hiring decision.",
+    "reviewed_at": "2026-12-07T12:20:27.012412+00:00",
+    "is_override": true,
+    "override_explanation": {
+      "summary": "Your job application has been approved after manual review by our assessment officer.",
+      "detailed_reasoning": "After manual review by our assessment officer, this application has been approved with conditions. Interview performance and references demonstrated potential that outweighs experience gaps. Candidate shows strong learning ability and cultural fit that supports hiring decision.",
+      "next_steps": [
+        "Step 1: Proceed to the next interview stage",
+        "Step 2: HR will contact you with further details"
+      ],
+      "conditions": [
+        "Subject to background verification"
+      ],
+      "override_context": "After careful human review, additional factors were identified that support approval despite automated concerns.",
+      "counterfactuals": [
+        "Step 1: Proceed to the next interview stage",
+        "Step 2: HR will contact you with further details"
+      ]
     }
   }
 ]

@@ -1,6 +1,42 @@
 {
   "decisions": [
     {
+      "type": "job",
+      "decision": "REJECTED",
+      "reasoning": "Based on automated analysis: Standard evaluation criteria applied. Risk score: 45/100.\n\nDetailed Analysis:\nYour experience of 0 years is below our preferred threshold. We typically look for candidates with at least 2 years of relevant experience. Consider obtaining relevant certifications or completing a degree program to strengthen your candidacy. Your skills alignment score of 70% suggests some gaps with job requirements. Consider developing skills more closely aligned with the role.",
+      "timestamp": "2026-12-07T12:08:10.042809+00:00"
+    },
+    {
+      "type": "insurance",
+      "decision": "APPROVED",
+      "reasoning": "Based on automated analysis: Young age, No prior claims. Risk score: 90/100.\n\nDetailed Analysis:\nAt 29 years old, you fall into a lower-risk age bracket with statistically fewer claims and health issues. Your clean claims history demonstrates responsible usage of insurance and low risk profile, qualifying you for preferred rates.",
+      "timestamp": "2026-12-07T12:07:45.225703+00:00"
+    },
+    {
+      "type": "credit",
+      "decision": "APPROVED",
+      "reasoning": "Based on automated analysis: Good income, Employed, Excellent credit score. Risk score: 100/100.\n\nDetailed Analysis:\nYour income of RM78,000/year meets our credit requirements and indicates stable financial standing. Your current employment status provides assurance of stable income flow for meeting credit obligations. Your credit score of 745 demonstrates an excellent credit history and responsible financial behavior. Your age of 30 years falls within our preferred demographic, typically associated with stable income and responsible credit behavior.",
+      "timestamp": "2026-12-07T12:07:27.742232+00:00"
+    },
+    {
+      "type": "loan",
+      "decision": "REJECTED",
+      "reasoning": "Based on automated analysis: Low income, Fair credit, No verifiable income. Risk score: 25/100.\n\nDetailed Analysis:\nYour annual income of RM0 (RM0/year) is below the minimum threshold of RM3,000/month as per BNM prudent lending guidelines. This significantly impacts your debt service ratio (DSR) and loan repayment capacity. Your credit score of 650 is within acceptable range but not optimal. A score above 700 would qualify you for better interest rates. No verifiable income was provided, making it impossible to assess your debt service capacity.",
+      "timestamp": "2026-12-07T12:06:09.764880+00:00"
+    },
+    {
+      "type": "job",
+      "decision": "APPROVED",
+      "reasoning": "Based on automated analysis: Some experience. Risk score: 60/100.\n\nDetailed Analysis:\nWith 4 years of experience, you meet our minimum requirements, though candidates with 5+ years are typically preferred. Consider obtaining relevant certifications or completing a degree program to strengthen your candidacy. Your skills alignment score of 70% suggests some gaps with job requirements. Consider developing skills more closely aligned with the role.",
+      "timestamp": "2026-12-07T07:54:23.638935+00:00"
+    },
+    {
+      "type": "insurance",
+      "decision": "APPROVED",
+      "reasoning": "Based on automated analysis: No prior claims. Risk score: 75/100.\n\nDetailed Analysis:\nYour age of 42 is within standard risk parameters for insurance coverage. Your clean claims history demonstrates responsible usage of insurance and low risk profile, qualifying you for preferred rates.",
+      "timestamp": "2026-12-07T07:40:47.279525+00:00"
+    },
+    {
       "type": "loan",
       "decision": "APPROVED",
       "reasoning": "Based on automated analysis: Good income, Excellent credit. Risk score: 90/100.\n\nDetailed Analysis:\nYour monthly income of RM6,500 (RM78,000/year) shows solid financial standing and meets our standard requirements. Your credit score of 710 is excellent, indicating a strong history of responsible credit management and timely payments.",

@@ -1,6 +1,200 @@
 {
   "explanations": [
     {
+      "id": "9ffd98a5",
+      "type": "job",
+      "applicant": {
+        "full_name": "Kevin Tan",
+        "job_title": "Junior Developer",
+        "years_experience": 0,
+        "education_level": "High School",
+        "companies_worked": 1,
+        "career_gaps": 0,
+        "expected_salary": 3000
+      },
+      "decision": {
+        "status": "REJECTED",
+        "confidence": 0.55,
+        "reasoning": "Based on automated analysis: Standard evaluation criteria applied. Risk score: 45/100.\n\nDetailed Analysis:\nYour experience of 0 years is below our preferred threshold. We typically look for candidates with at least 2 years of relevant experience. Consider obtaining relevant certifications or completing a degree program to strengthen your candidacy. Your skills alignment score of 70% suggests some gaps with job requirements. Consider developing skills more closely aligned with the role."
+      },
+      "counterfactuals": [
+        "Step 1: Gain more industry experience through internships, projects, or entry-level positions before reapplying"
+      ],
+      "fairness": {
+        "assessment": "Fair",
+        "concerns": "Automated rule-based evaluation"
+      },
+      "key_metrics": {
+        "risk_score": 55,
+        "approval_probability": 0.45,
+        "critical_factors": []
+      },
+      "timestamp": "2026-12-07T12:08:10.043235+00:00"
+    },
+    {
+      "id": "d773f4aa",
+      "type": "insurance",
+      "applicant": {
+        "full_name": "Kumar A/L Selvam",
+        "age": 29,
+        "policy_type": "Vehicle",
+        "policy_years": 6,
+        "previous_claims": 0,
+        "claim_amount": 3000,
+        "incident_severity": "minor",
+        "location_type": "urban",
+        "annual_premium": 1800
+      },
+      "decision": {
+        "status": "APPROVED",
+        "confidence": 0.95,
+        "reasoning": "Based on automated analysis: Young age, No prior claims. Risk score: 90/100.\n\nDetailed Analysis:\nAt 29 years old, you fall into a lower-risk age bracket with statistically fewer claims and health issues. Your clean claims history demonstrates responsible usage of insurance and low risk profile, qualifying you for preferred rates."
+      },
+      "counterfactuals": [],
+      "fairness": {
+        "assessment": "Fair",
+        "concerns": "Automated rule-based evaluation"
+      },
+      "key_metrics": {
+        "risk_score": 10,
+        "approval_probability": 0.9,
+        "critical_factors": [
+          "Young age",
+          "No prior claims"
+        ]
+      },
+      "timestamp": "2026-12-07T12:07:45.226021+00:00"
+    },
+    {
+      "id": "a1fea9ab",
+      "type": "credit",
+      "applicant": {
+        "full_name": "Nurul Huda Binti Ismail",
+        "customer_id": "CUST-100245",
+        "credit_score": 745,
+        "accounts_open": 4,
+        "late_payments": 1,
+        "credit_utilization": 0.32,
+        "annual_income": 78000,
+        "credit_history_years": 9,
+        "defaults": 0
+      },
+      "decision": {
+        "status": "APPROVED",
+        "confidence": 0.95,
+        "reasoning": "Based on automated analysis: Good income, Employed, Excellent credit score. Risk score: 100/100.\n\nDetailed Analysis:\nYour income of RM78,000/year meets our credit requirements and indicates stable financial standing. Your current employment status provides assurance of stable income flow for meeting credit obligations. Your credit score of 745 demonstrates an excellent credit history and responsible financial behavior. Your age of 30 years falls within our preferred demographic, typically associated with stable income and responsible credit behavior."
+      },
+      "counterfactuals": [],
+      "fairness": {
+        "assessment": "Fair",
+        "concerns": "Automated rule-based evaluation"
+      },
+      "key_metrics": {
+        "risk_score": 0,
+        "approval_probability": 1.0,
+        "critical_factors": [
+          "Good income",
+          "Employed",
+          "Excellent credit score"
+        ]
+      },
+      "timestamp": "2026-12-07T12:07:27.742664+00:00"
+    },
+    {
+      "id": "cfc16da4",
+      "type": "loan",
+      "applicant": {
+        "additionalProp1": {}
+      },
+      "decision": {
+        "status": "REJECTED",
+        "confidence": 0.35,
+        "reasoning": "Based on automated analysis: Low income, Fair credit, No verifiable income. Risk score: 25/100.\n\nDetailed Analysis:\nYour annual income of RM0 (RM0/year) is below the minimum threshold of RM3,000/month as per BNM prudent lending guidelines. This significantly impacts your debt service ratio (DSR) and loan repayment capacity. Your credit score of 650 is within acceptable range but not optimal. A score above 700 would qualify you for better interest rates. No verifiable income was provided, making it impossible to assess your debt service capacity."
+      },
+      "counterfactuals": [
+        "Step 1: Increase your monthly income to at least RM3,000 through additional employment, side income, or by adding a co-applicant with higher income",
+        "Step 2: Provide proof of income such as payslips, EPF statements, or income tax returns"
+      ],
+      "fairness": {
+        "assessment": "Fair",
+        "concerns": "Automated rule-based evaluation"
+      },
+      "key_metrics": {
+        "risk_score": 75,
+        "approval_probability": 0.25,
+        "critical_factors": [
+          "Low income",
+          "Fair credit",
+          "No verifiable income"
+        ]
+      },
+      "timestamp": "2026-12-07T12:06:09.766522+00:00"
+    },
+    {
+      "id": "2ad4bccd",
+      "type": "job",
+      "applicant": {
+        "full_name": "Daniel Lim Wei Jie",
+        "job_title": "Software Engineer",
+        "years_experience": 4,
+        "education_level": "Bachelor",
+        "companies_worked": 3,
+        "career_gaps": 0,
+        "expected_salary": 7000
+      },
+      "decision": {
+        "status": "APPROVED",
+        "confidence": 0.7,
+        "reasoning": "Based on automated analysis: Some experience. Risk score: 60/100.\n\nDetailed Analysis:\nWith 4 years of experience, you meet our minimum requirements, though candidates with 5+ years are typically preferred. Consider obtaining relevant certifications or completing a degree program to strengthen your candidacy. Your skills alignment score of 70% suggests some gaps with job requirements. Consider developing skills more closely aligned with the role."
+      },
+      "counterfactuals": [],
+      "fairness": {
+        "assessment": "Fair",
+        "concerns": "Automated rule-based evaluation"
+      },
+      "key_metrics": {
+        "risk_score": 40,
+        "approval_probability": 0.6,
+        "critical_factors": [
+          "Some experience"
+        ]
+      },
+      "timestamp": "2026-12-07T07:54:23.639503+00:00"
+    },
+    {
+      "id": "c992486a",
+      "type": "insurance",
+      "applicant": {
+        "full_name": "Kumar A/L Selvam",
+        "age": 42,
+        "policy_type": "Vehicle",
+        "policy_years": 6,
+        "previous_claims": 1,
+        "claim_amount": 8500,
+        "incident_severity": "moderate",
+        "location_type": "urban",
+        "annual_premium": 2400
+      },
+      "decision": {
+        "status": "APPROVED",
+        "confidence": 0.85,
+        "reasoning": "Based on automated analysis: No prior claims. Risk score: 75/100.\n\nDetailed Analysis:\nYour age of 42 is within standard risk parameters for insurance coverage. Your clean claims history demonstrates responsible usage of insurance and low risk profile, qualifying you for preferred rates."
+      },
+      "counterfactuals": [],
+      "fairness": {
+        "assessment": "Fair",
+        "concerns": "Automated rule-based evaluation"
+      },
+      "key_metrics": {
+        "risk_score": 25,
+        "approval_probability": 0.75,
+        "critical_factors": [
+          "No prior claims"
+        ]
+      },
+      "timestamp": "2026-12-07T07:40:47.280784+00:00"
+    },
+    {
       "id": "da580489",
       "type": "loan",
       "applicant": {

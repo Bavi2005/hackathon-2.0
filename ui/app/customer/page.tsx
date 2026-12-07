@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { ArrowLeft, CheckCircle2, Loader2, AlertCircle } from 'lucide-react';
 import Link from 'next/link';
 import { submitApplication } from '../../lib/api';
+import { stripRiskClaim, getRiskScore, riskTone as riskToneFor } from '../lib/risk';
 
 type Domain = 'loan' | 'credit' | 'insurance' | 'job';
 
@@ -174,8 +175,20 @@ export default function CustomerPortal() {
                         </div>
 
                         <div className="mt-8 p-6 bg-neutral-950 rounded-xl border border-neutral-800 text-left">
-                            <h3 className="font-semibold text-white mb-2">AI Preliminary Feedback:</h3>
-                            <p className="text-neutral-400 italic">"{success.ai_result?.decision?.reasoning || "Processing..."}"</p>
+                            <div className="flex items-center justify-between mb-2">
+                                <h3 className="font-semibold text-white">AI Preliminary Feedback:</h3>
+                                {(() => {
+                                    const risk = getRiskScore(success.ai_result);
+                                    const tone = riskToneFor(risk.value);
+                                    if (risk.value === null) return null;
+                                    return (
+                                        <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold ${tone.bg} ${tone.border} ${tone.color}`}>
+                                            <span className={`w-2 h-2 rounded-full ${tone.dot}`} /> Risk {risk.value}/100 · {tone.label}
+                                        </span>
+                                    );
+                                })()}
+                            </div>
+                            <p className="text-neutral-400 italic">"{stripRiskClaim(success.ai_result?.decision?.reasoning) || "Processing..."}"</p>
                         </div>
 
                         <button

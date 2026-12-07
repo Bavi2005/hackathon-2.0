@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { getApplications, reviewApplication, Application } from '../../lib/api';
+import { getRiskScore, stripRiskClaim, riskTone as riskToneFor } from '../lib/risk';
 
 const DOMAINS = ['loan', 'credit', 'insurance', 'job'];
 
@@ -279,7 +280,7 @@ export default function EmployeeDashboard() {
                                                     
                                                     <h3 className="text-sm font-bold text-purple-400 uppercase tracking-wider mb-4">Decision Reasoning</h3>
                                                     <p className="text-lg leading-relaxed text-slate-200 font-light">
-                                                        {selectedApp.ai_result.decision.reasoning}
+                                                        {stripRiskClaim(selectedApp.ai_result.decision.reasoning)}
                                                     </p>
                                                 </div>
 
@@ -295,15 +296,19 @@ export default function EmployeeDashboard() {
                                                         </p>
                                                     </div>
                                                     
-                                                    <div className="bg-slate-900/40 rounded-xl border border-slate-800 p-5">
-                                                        <div className="text-slate-500 text-xs font-bold uppercase mb-2">Risk Score</div>
-                                                        <div className="flex items-end">
-                                                            <span className="text-3xl font-bold text-white">
-                                                                {selectedApp.ai_result.key_metrics?.risk_score || 50}
-                                                            </span>
-                                                            <span className="text-slate-500 mb-1 ml-1">/100</span>
+                                                        <div className="bg-slate-900/40 rounded-xl border border-slate-800 p-5">
+                                                            <div className="text-slate-500 text-xs font-bold uppercase mb-2">Risk Score</div>
+                                                            {(() => {
+                                                                const risk = getRiskScore(selectedApp.ai_result);
+                                                                const tone = riskToneFor(risk.value);
+                                                                return (
+                                                                    <div className="flex items-end">
+                                                                        <span className={`text-3xl font-bold ${tone.color}`}>{risk.value === null ? 'N/A' : risk.value}</span>
+                                                                        {risk.value !== null && <span className="text-slate-500 mb-1 ml-1">/100</span>}
+                                                                    </div>
+                                                                );
+                                                            })()}
                                                         </div>
-                                                    </div>
                                                 </div>
 
                                                 {/* Counterfactuals */}

@@ -595,7 +595,7 @@ def fast_decision(decision_type: str, applicant: Dict[str, Any]) -> Dict[str, An
     else:
         detailed_reasoning = "Standard evaluation criteria were applied to assess your application."
     
-    summary_reasoning = f"Based on automated analysis: {', '.join(factors[:3]) if factors else 'Standard evaluation criteria applied'}. Risk score: {score}/100."
+    summary_reasoning = f"Based on automated analysis: {', '.join(factors[:3]) if factors else 'Standard evaluation criteria applied'}. Risk score: {100 - score}/100."
     full_reasoning = f"{summary_reasoning}\n\nDetailed Analysis:\n{detailed_reasoning}"
     
     # Generate alternative reasoning for when employee overrides the AI decision

@@ -5,6 +5,7 @@ import { CaseData } from '../lib/types';
 import { CATEGORIES, CATEGORY_CONFIG } from '../lib/constants';
 import DonutChart from './DonutChart';
 import { api } from '../lib/api';
+import { getRiskScore, stripRiskClaim, riskTone as riskToneFor } from '../lib/risk';
 import PolicyManager from './PolicyManager';
 import ExplanationEditor from './ExplanationEditor';
 
@@ -484,16 +485,17 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 		activeCase?.model_output.label ||
 		'Unknown';
 	const aiReasoning: string =
-		activeCase?.explanation.fullReasoning || activeCase?.explanation.summary || '';
-	const riskScore: number | null =
-		typeof aiResult?.key_metrics?.risk_score === 'number' ? aiResult.key_metrics.risk_score : null;
+		stripRiskClaim(activeCase?.explanation.fullReasoning || activeCase?.explanation.summary || '');
+	// Single source of truth for risk score (see lib/risk.ts). 0 = low risk, 100 = high risk.
+	const risk = getRiskScore(aiResult);
+	const riskScore: number | null = risk.value;
 	const approvalProb: number | null =
 		typeof aiResult?.key_metrics?.approval_probability === 'number'
 			? Math.round(aiResult.key_metrics.approval_probability * 100)
 			: null;
 	const criticalFactors: string[] = aiResult?.key_metrics?.critical_factors || [];
 	const suggestedTone = statusTone(aiStatus);
-	const riskTone = riskScore === null ? statusTone('') : riskScore >= 70 ? statusTone('high risk') : riskScore >= 40 ? statusTone('flag') : statusTone('low risk');
+	const riskTone = riskToneFor(riskScore);
 
 	// Highlight grid fields + remaining secondary fields
 	const highlightKeys = activeCase ? HIGHLIGHT_FIELDS[activeCase.domain] || [] : [];
@@ -753,11 +755,11 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 								<div className={`rounded-2xl p-6 border ${riskTone.border} ${riskTone.bg} flex flex-col justify-between`}>
 									<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70">Risk Score</div>
 									<div className="text-4xl font-black tabular-nums leading-none mt-2">
-										<span className={riskTone.text}>{riskScore === null ? 'N/A' : riskScore}</span>
+										<span className={riskTone.color}>{riskScore === null ? 'N/A' : riskScore}</span>
 										{riskScore !== null && <span className="text-base font-bold text-amber-500/60 ml-1">/ 100</span>}
 									</div>
-									<div className={`mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${riskTone.text}`}>
-										<span className={`w-2 h-2 rounded-full ${riskTone.dot}`} /> {riskScore === null ? 'Unavailable' : riskScore >= 70 ? 'High Risk' : riskScore >= 40 ? 'Moderate Risk' : 'Low Risk'}
+									<div className={`mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${riskTone.color}`}>
+										<span className={`w-2 h-2 rounded-full ${riskTone.dot}`} /> {riskTone.label}
 									</div>
 								</div>
 							</div>
@@ -810,12 +812,8 @@ export default function EmployeeDashboard({ onBack }: EmployeeDashboardProps) {
 										<p className="text-lg text-gray-100 leading-relaxed font-medium">{aiReasoning || 'No analysis available for this application.'}</p>
 									</div>
 
-									{/* Row 3: Risk score + approval probability metrics */}
-									<div className="p-6 grid grid-cols-2 md:grid-cols-3 gap-4">
-										<div>
-											<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-1">Risk Score</div>
-											<div className={`text-2xl font-black tabular-nums ${riskTone.text}`}>{riskScore === null ? 'N/A' : riskScore}</div>
-										</div>
+									{/* Row 3: approval probability + critical factors (risk score lives once, in the KPI row above) */}
+									<div className="p-6 grid grid-cols-2 gap-4">
 										<div>
 											<div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-500/70 mb-1">Approval Probability</div>
 											<div className="text-2xl font-black tabular-nums text-white">{approvalProb === null ? 'N/A' : `${approvalProb}%`}</div>

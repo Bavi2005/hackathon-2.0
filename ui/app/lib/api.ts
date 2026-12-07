@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { CaseData, ApplicationType, Application } from './types';
+import { stripRiskClaim } from './risk';
 
 const API_BASE_URL = 'http://localhost:8000';
 
@@ -10,7 +11,7 @@ const client = axios.create({
 
 // Helper to transform backend app to frontend CaseData
 const transform = (app: any): CaseData => {
-	const aiReasoning = app.ai_result?.decision?.reasoning || "Pending AI analysis...";
+	const aiReasoning = stripRiskClaim(app.ai_result?.decision?.reasoning) || "Pending AI analysis...";
 	const reviewerComment = app.reviewer_comment ? `Auditor Note: ${app.reviewer_comment}` : "";
 	
 	// Check if application has been reviewed (not pending anymore)
